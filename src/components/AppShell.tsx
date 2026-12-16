@@ -5,7 +5,7 @@
  * Every tab has its own URL path (e.g. /ppe, /admin/data): links, refresh and the back button work.
  */
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { isTestMode, loadMaster, type Me } from '../lib/api';
+import { getViewBranch, isTestMode, loadMaster, setViewBranch as saveViewBranch, type Me } from '../lib/api';
 import type { Master } from '../lib/types';
 import { errMsg, today } from '../lib/utils';
 import { ChangePasswordForm, MeContext, ROLE_LABEL } from './Auth';
@@ -26,6 +26,8 @@ export interface TabDef {
   title: string;
   icon: () => JSX.Element;
   render: (c: PageCtx) => ReactNode;
+  /** admin กลาง: this page follows the สาขา picked at the top (lists filtered by the Worker) */
+  branchView?: boolean;
   /** optional status next to the label (e.g. vehicle-check approval) */
   badge?: ReactNode;
   /**
@@ -78,10 +80,17 @@ export function AppShell({ me, onLogout, tabs, brandSub, banner }: ShellProps) {
   }, []);
   useEffect(() => { reload(); }, [reload]);
 
-  const ctx = useMemo(() => (master ? buildMasterCtx(master, reload) : null), [master, reload]);
-
   // address bar always shows the open tab's path (fixes /, /admin/ and unknown paths in place)
   const current = resolve(tabs, tabs.find((t) => t.key === tab) ?? tabs[0]);
+
+  // สาขา view (admin กลาง only; a branch that no longer exists / is not visible falls back to every branch)
+  const [viewPick, setViewPick] = useState<number | null>(() => (isTestMode ? null : getViewBranch()));
+  const canView = !!master?.central && !onStaffPage();
+  const validPick = canView && viewPick !== null && master?.branches?.some((b) => b.id === viewPick) ? viewPick : null;
+  useEffect(() => { if (master && validPick !== viewPick) { saveViewBranch(null); setViewPick(null); } }, [master, validPick, viewPick]);
+  const pickView = useCallback((id: number | null) => { saveViewBranch(id); setViewPick(id); }, []);
+  const view = current.branchView ? validPick : null;
+  const ctx = useMemo(() => (master ? buildMasterCtx(master, reload, view, pickView) : null), [master, reload, view, pickView]);
   // the open tab's menu heading, and its sub-tabs
   const top = current.parent ? tabs.find((t) => t.key === current.parent) ?? current : current;
   const siblings = tabs.filter((t) => t.parent && t.parent === current.parent);
@@ -201,7 +210,13 @@ export function AppShell({ me, onLogout, tabs, brandSub, banner }: ShellProps) {
               <span className="note">
                 {new Date().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
                 {/* สาขา this account works in, so nobody wonders whose data they are looking at */}
-                {ctx?.branchLabel && <span className="branch-tag">{ctx.branchLabel}</span>}
+                {canView && current.branchView ? (
+                  <select className="branch-view" aria-label="ดูสาขา" value={validPick ?? ''}
+                    onChange={(e) => pickView(e.target.value ? Number(e.target.value) : null)}>
+                    <option value="">ทุกสาขา</option>
+                    {(master?.branches ?? []).map((b) => <option key={b.id} value={b.id}>สาขา{b.name}</option>)}
+                  </select>
+                ) : ctx?.branchLabel && <span className="branch-tag">{ctx.branchLabel}</span>}
               </span>
             </div>
             {/* iPad: the icon rail has no room for the name, so who is signed in sits here */}
@@ -239,7 +254,8 @@ export function AppShell({ me, onLogout, tabs, brandSub, banner }: ShellProps) {
             {!ctx && !error && <div className="empty">กำลังโหลดข้อมูล…</div>}
             {ctx && (
               <MasterContext.Provider value={ctx}>
-                {current.render({ month, setMonth, go })}
+                {/* a new สาขา picked: the page starts over and loads that branch's data */}
+                <Fragment key={`v${view ?? 'all'}`}>{current.render({ month, setMonth, go })}</Fragment>
               </MasterContext.Provider>
             )}
           </main>

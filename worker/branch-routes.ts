@@ -9,7 +9,7 @@ import { requireRole } from './auth';
 import { branchSql, isCentral, requireCentral } from './branch';
 import { bad, json, notFound, readJson } from './http';
 import { audit, type Ctx } from './routes';
-import { bool, str } from './validate';
+import { bool, reqDate, str, todayTH } from './validate';
 
 const code = (v: unknown) => {
   const c = str(v, 'รหัสสาขา', 20).toUpperCase().replace(/\s+/g, '');
@@ -75,4 +75,45 @@ export async function updateBranch({ env, actor, req, params }: Ctx) {
     audit(env, actor, 'update', 'branches', String(id), { code: c, name: n, active, before: { code: cur.code, name: cur.name, active: cur.active === 1 } }),
   ]);
   return json({ ok: true });
+}
+
+/**
+ * GET /api/admin/branch-summary?date=YYYY-MM-DD — admin กลาง, หน้าหลัก: one row per branch for that day.
+ * Grouped reads by day (indexes on the date), so the cost follows the day's records, not the whole history.
+ *   vehicles = switched-on vehicles · checked / approved / pending / rejected = vehicle checks · failed = checks with
+ *   an item ไม่ผ่าน (or declared ไม่ผ่าน) · ppe = PPE rows (people) · working = work days started
+ * Rows of no branch come back with branch_id null (only when there are any).
+ */
+export async function branchSummary({ env, actor, url }: Ctx) {
+  requireCentral(actor);
+  const date = url.searchParams.get('date') ? reqDate(url.searchParams.get('date')) : todayTH();
+  type R = { branch_id: number | null } & Record<string, number>;
+  const [brs, vs, vi, ppe, trips] = await env.DB.batch([
+    env.DB.prepare(`SELECT id, code, name, active FROM branches ORDER BY sort_order, id`),
+    env.DB.prepare(`SELECT branch_id, count(*) AS vehicles FROM vehicles WHERE active = 1 GROUP BY branch_id`),
+    env.DB.prepare(
+      `SELECT branch_id, count(*) AS checked,
+              sum(approved_at IS NOT NULL) AS approved,
+              sum(approved_at IS NULL AND rejected_at IS NULL) AS pending,
+              sum(rejected_at IS NOT NULL) AS rejected,
+              sum(declared_result = 2 OR EXISTS (SELECT 1 FROM vehicle_inspection_results r WHERE r.inspection_id = vi.id AND r.result = 2)) AS failed
+       FROM vehicle_inspections vi WHERE inspect_date = ?1 GROUP BY branch_id`,
+    ).bind(date),
+    env.DB.prepare(`SELECT branch_id, count(*) AS ppe FROM ppe_inspections WHERE inspect_date = ?1 GROUP BY branch_id`).bind(date),
+    env.DB.prepare(`SELECT branch_id, count(*) AS working FROM trip_activities WHERE activity_date = ?1 AND work_started_at IS NOT NULL GROUP BY branch_id`).bind(date),
+  ]);
+  const by = (res: { results: unknown[] }, id: number | null) => (res.results as R[]).find((r) => r.branch_id === id) ?? ({} as Partial<R>);
+  const row = (id: number | null) => {
+    const v = by(vs, id), c = by(vi, id), p = by(ppe, id), t = by(trips, id);
+    return {
+      vehicles: v.vehicles ?? 0, checked: c.checked ?? 0, approved: c.approved ?? 0, pending: c.pending ?? 0,
+      rejected: c.rejected ?? 0, failed: c.failed ?? 0, ppe: p.ppe ?? 0, working: t.working ?? 0,
+    };
+  };
+  const rows = (brs.results as { id: number; code: string; name: string; active: number }[])
+    .filter((b) => b.active === 1 || Object.values(row(b.id)).some((n) => n > 0))
+    .map((b) => ({ branch_id: b.id, code: b.code, name: b.name, ...row(b.id) }));
+  const none = row(null);
+  if (Object.values(none).some((n) => n > 0)) rows.push({ branch_id: null as unknown as number, code: '', name: 'ยังไม่ระบุสาขา', ...none });
+  return json({ date, rows });
 }

@@ -1211,6 +1211,37 @@ async function branchTests(central) {
     r.st === 200 && r.j.rows.length >= 20 && hy.vehicles >= 1 && hy.employees >= 2 && hy.admins >= 1 && typeof r.j.unassigned?.employees === 'number', { hy, un: r.j?.unassigned });
   r = await s2('GET', '/api/branches');
   check('staff cannot read the branch list API (403)', r.st === 403, r);
+
+  // ---- เฟส 3: admin กลาง views one branch (x-pretrip-branch on reads) + the all-branch table
+  const superTok = newSession('super1');
+  const viewGet = async (path, branch, method = 'GET', body) => {
+    const res = await fetch(BASE + path, {
+      method, body: body ? JSON.stringify(body) : undefined,
+      headers: { cookie: `__Host-pt_session=${superTok}`, 'x-requested-with': 'pretrip', origin: BASE, 'content-type': 'application/json',
+        ...(branch ? { 'x-pretrip-branch': String(branch) } : {}) },
+    });
+    return { st: res.status, j: await res.json().catch(() => null) };
+  };
+  r = await viewGet(`/api/vehicle-inspections?date=${TODAY}`, 2);
+  let vplates = (r.j ?? []).map((x) => x.plate);
+  check('view สาขา 2: vehicle checks of that branch only', r.st === 200 && vplates.includes('ZT-B2') && !vplates.includes('ZT-B1'), vplates);
+  r = await viewGet(`/api/vehicle-inspections?date=${TODAY}`);
+  vplates = (r.j ?? []).map((x) => x.plate);
+  check('no view: every branch', r.st === 200 && vplates.includes('ZT-B2') && vplates.includes('ZT-B1'), vplates);
+  r = await viewGet('/api/master', 2);
+  check('view: master data stays whole (Settings, names)', r.st === 200 && r.j.central === true && r.j.vehicles.some((v) => v.plate === 'ZT-B1'), r.j?.central);
+  r = await viewGet('/api/users', 2);
+  check('view: the account list stays whole', r.st === 200 && r.j.some((u) => u.id === 'zt-badm1'), r.st);
+  const r4 = await fetch(BASE + `/api/vehicle-inspections?date=${TODAY}`, { headers: { cookie: `__Host-pt_session=${newSession('zt-badm1')}`, 'x-pretrip-branch': '2', 'x-requested-with': 'pretrip' } });
+  const p4 = ((await r4.json()) ?? []).map((x) => x.plate);
+  check('admin สาขา cannot use the view header to see another branch', r4.status === 200 && !p4.includes('ZT-B2') && p4.includes('ZT-B1'), p4);
+  r = await viewGet(`/api/admin/branch-summary?date=${TODAY}`);
+  const b1 = r.j?.rows?.find((x) => x.branch_id === 1), b2 = r.j?.rows?.find((x) => x.branch_id === 2);
+  check('branch summary: a row per branch with the day\'s checks', r.st === 200 && r.j.date === TODAY && b1?.checked >= 1 && b2?.checked >= 1 && b1.vehicles >= 1 && 'failed' in b1, { b1, b2 });
+  r = await viewGet(`/api/admin/branch-summary?date=${TODAY}`, 2);
+  check('branch summary stays whole while a branch is viewed', r.st === 200 && r.j.rows.length >= 19, r.st);
+  r = await badm('GET', `/api/admin/branch-summary?date=${TODAY}`);
+  check('admin สาขา cannot read the all-branch summary (403)', r.st === 403, r);
 }
 
 /** delete a vehicle check / PPE sheet: only its team (before: any staff account could, by id) */

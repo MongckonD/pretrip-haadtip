@@ -1130,3 +1130,18 @@ tr.pick:hover td { background: var(--soft); }
 .imp-branch select { width: auto; max-width: 240px; }
 .cfg-row.br { padding-block: 5px; }
 .cfg-row.br input { padding-block: 6px; min-height: 0; height: 34px; }
+/* admin กลาง: which branch the admin pages show (page header) */
+.branch-view { display: inline-block; width: auto; margin-left: 8px; padding: 2px 28px 2px 10px; min-height: 0; height: 28px; font-size: 13px; font-weight: 700;
+  border-radius: 99px; background-color: var(--brand-soft); color: var(--brand); border-color: #F6C6C6; vertical-align: middle; }
+/* หน้าหลัก: ภาพรวมทุกสาขา (admin กลาง) */
+.bo-head { align-items: flex-start; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.bo-head input[type="date"] { width: auto; }
+.bo-idle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.bo-idle input { width: auto; }
+.bo-tbl td.num, .bo-tbl th.num { font-variant-numeric: tabular-nums; }
+.bo-tbl td.bo-pending { color: #9A6700; font-weight: 700; }
+.bo-tbl td.bo-rejected, .bo-tbl td.bo-failed { color: var(--fail); font-weight: 700; }
+.bo-tbl tfoot th { background: var(--soft); }
+.bo-tbl .linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: var(--brand); cursor: pointer; text-align: left; }
+.bo-tbl .linkish:hover { text-decoration: underline; }
+.bo-scroll { overflow-x: auto; }

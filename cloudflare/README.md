@@ -205,6 +205,9 @@ Worker ต้องตรวจเอง (เพราะ SQLite ใช้ `date
 | GET | `/api/branches` | admin | `{rows, unassigned}` สาขาที่เห็นได้ (admin สาขา: สาขาตัวเอง) พร้อมจำนวนรถ / พนักงาน / ผู้ดูแลที่เปิดใช้งาน · `unassigned` = ที่ยังไม่ระบุสาขา (admin กลาง) |
 | POST | `/api/branches` | admin กลาง | เพิ่มสาขา `{code, name}` |
 | PUT | `/api/branches/:id` | admin กลาง | แก้ `{code, name, active}` เช่น ใส่รหัสสาขาจริง |
+| GET | `/api/admin/branch-summary?date=` | admin กลาง | ตารางรายสาขาของวันนั้น: รถ, ตรวจแล้ว, รออนุมัติ, อนุมัติแล้ว, ไม่อนุมัติ, มีข้อไม่ผ่าน, PPE, เริ่มงาน |
+
+admin กลาง ส่ง header `x-pretrip-branch: <id>` กับคำขอ GET เพื่อดูเฉพาะสาขานั้น (ยกเว้น `/api/master`, `/api/branches`, `/api/users`, `/api/admin/branch-summary` ที่ครบเสมอ) · admin สาขา ส่งมาก็ไม่มีผล |
 | PUT | `/api/employees/:id` | admin | เพิ่ม/แก้พนักงาน `{name, role, active}` |
 | PUT | `/api/vehicles` | admin | เพิ่ม/แก้รถ `{id?, plate, type, active?}` — เพิ่มทะเบียนที่เคยลบ = เปิดใช้งานคืนพร้อมประวัติ |
 | DELETE | `/api/vehicles/:id` | admin | ถ้ามีประวัติจะ **ปิดใช้งาน** แทนการลบ |

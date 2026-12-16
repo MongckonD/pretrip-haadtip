@@ -86,6 +86,7 @@ const ROUTES: Route[] = [
   { m: 'GET', re: /^\/api\/branches$/, h: br.listBranches },
   { m: 'POST', re: /^\/api\/branches$/, h: br.createBranch },
   { m: 'PUT', re: /^\/api\/branches\/(\d{1,6})$/, h: br.updateBranch },
+  { m: 'GET', re: /^\/api\/admin\/branch-summary$/, h: br.branchSummary },
   { m: 'PUT', re: /^\/api\/employees\/([^/]+)$/, h: r.putEmployee },
   { m: 'PUT', re: /^\/api\/vehicles$/, h: r.putVehicle },
   { m: 'DELETE', re: /^\/api\/vehicles\/([^/]+)$/, h: r.deleteVehicle },
@@ -183,6 +184,9 @@ function isStaticFile(pathname: string): boolean {
  * API: calls from the staff page carry x-pretrip-mode: staff, and for such an admin the request runs as a staff
  * account (role user): every staff rule applies and admin routes refuse. Calls from /admin/ stay admin.
  */
+/** reads that always stay whole for admin กลาง (Settings, names, the all-branch table) whatever branch is viewed */
+const BRANCH_VIEW_WHOLE = new Set(['/api/master', '/api/branches', '/api/users', '/api/admin/branch-summary']);
+
 const staffModeOk = (env: Env, actor: { role: string; employee_id: string | null }) =>
   env.FEATURE_STAFF_MODE === '1' && actor.role === 'admin' && !!actor.employee_id;
 const wantsStaffPage = (req: Request) => /(?:^|;\s*)pt_mode=staff(?:;|$)/.test(req.headers.get('cookie') ?? '');
@@ -260,6 +264,12 @@ async function handleApi(req: Request, env: Env, exec: ExecutionContext): Promis
   let actor = await authenticate(req, env, exec);
   // โหมดพนักงาน: works as staff, in their employee's branch
   if (staffModeOk(env, actor) && req.headers.get('x-pretrip-mode') === 'staff') actor = { ...actor, role: 'user', branch_id: actor.employee_branch_id };
+  // สาขา view (admin กลาง, เฟส 3): x-pretrip-branch: <id> on a read shows that branch only — the request runs like an
+  // admin of that branch, so every list is filtered by the same rules. Reads only; master data stays whole (Settings, names).
+  else if (actor.role === 'admin' && actor.branch_id === null && req.method === 'GET' && !BRANCH_VIEW_WHOLE.has(url.pathname)) {
+    const view = req.headers.get('x-pretrip-branch');
+    if (view && /^\d{1,6}$/.test(view)) actor = { ...actor, branch_id: Number(view) };
+  }
   if (actor.must_change_password && !route.duringPasswordChange) {
     return errorResponse(403, 'กรุณาเปลี่ยนรหัสผ่านชั่วคราวก่อนใช้งาน');
   }

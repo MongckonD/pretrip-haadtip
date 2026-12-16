@@ -28,6 +28,6 @@ export const resetDemo = mock.resetDemo;
 export const {
   authStatus, login, setupAdmin, logout, changePassword,
   listUsers, createUser, updateUser, deleteUser, resetUserPassword, UNAUTHORIZED_EVENT, acceptConsent, keepAlive, importEmployees, importVehicles,
-  listBranches, createBranch, updateBranch,
+  listBranches, createBranch, updateBranch, branchSummary, getViewBranch, setViewBranch,
 } = cloud;
-export type { AppUser, BranchList, BranchRow, ImportResult, ImportRowIn, ImportRowOut, Me, Role, VehImportIn, VehImportOut, VehImportResult } from './api.cloudflare';
+export type { AppUser, BranchDayRow, BranchList, BranchRow, ImportResult, ImportRowIn, ImportRowOut, Me, Role, VehImportIn, VehImportOut, VehImportResult } from './api.cloudflare';
