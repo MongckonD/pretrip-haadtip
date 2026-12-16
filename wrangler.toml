@@ -1,16 +1,16 @@
-# Cloudflare config — Pre-Trip PPE Check
+# Cloudflare config — D-Trip หาดทิพย์ (Haad Thip)
+# แยกโปรเจกต์จาก D:\Pre_trip (ไทยน้ำทิพย์) เมื่อ 2026-12-16: โค้ด ฐานข้อมูล และ migration ของหาดทิพย์อยู่ที่นี่ที่เดียว
 # Worker ตัวเดียวเสิร์ฟทั้งหน้าเว็บ (dist/) และ API (/api/*)
 # deploy: npm run deploy
-# ชื่อ Worker (เดิม pretrip-ppe-check — เปลี่ยนเป็น d-trip เมื่อ 2026-11-25)
-name = "d-trip"
+# ชื่อ Worker
+name = "d-trip-haadtip"
 main = "worker/index.ts"
 compatibility_date = "2026-11-01"
 
-# เว็บจริง: https://dtrip.heyrockydev.com (โดเมนอยู่ในบัญชี Cloudflare เดียวกัน — Cloudflare สร้าง DNS + ใบรับรอง HTTPS ให้เอง)
-# ลิงก์เดิม https://pretrip-ppe-check.pretrip-ppe-check.workers.dev ปิดแล้ว (2026-11-25) — เปิดกลับได้ด้วย workers_dev = true
+# เว็บหาดทิพย์: https://dtrip-haadtip.heyrockydev.com (โดเมนอยู่ในบัญชี Cloudflare เดียวกัน)
 workers_dev = false
 routes = [
-  { pattern = "dtrip.heyrockydev.com", custom_domain = true },
+  { pattern = "dtrip-haadtip.heyrockydev.com", custom_domain = true },
 ]
 
 # หน้าเว็บ React ที่ build แล้ว (/api/* ไปที่ Worker ก่อน ที่เหลือเสิร์ฟไฟล์ตรง)
@@ -34,19 +34,19 @@ enabled = true
 # ฐานข้อมูลหลัก: ข้อมูลตรวจรถ / PPE / master
 [[d1_databases]]
 binding = "DB"
-database_name = "pretrip-ppe"
-database_id = "5db08867-16a6-4a47-8438-f510790be1b6"   # region APAC
+database_name = "pretrip-ppe-haadtip"
+database_id = "bec6ec51-378e-454f-a2af-e2c988558e6c"   # region APAC
 migrations_dir = "cloudflare/migrations"
 
 # ที่เก็บรูปถ่าย 6 มุมโดยเฉพาะ (private bucket — D1 เก็บแค่ r2_key)
 [[r2_buckets]]
 binding = "PHOTOS"
-bucket_name = "pretrip-inspection-photos"
+bucket_name = "pretrip-inspection-photos-haadtip"
 
 # ที่เก็บรูปใบขับขี่โดยเฉพาะ (private bucket แยกจากรูปตรวจรถ — D1 ตาราง driver_licenses เก็บแค่ photo_r2_key)
 [[r2_buckets]]
 binding = "LICENSES"
-bucket_name = "pretrip-driver-licenses"
+bucket_name = "pretrip-driver-licenses-haadtip"
 
 # feature switches: "1" = on (local development turns them on in .dev.vars)
 [vars]

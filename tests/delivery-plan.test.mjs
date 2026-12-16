@@ -39,7 +39,7 @@ globalThis.fetch = async (...args) => {
     return rawFetch(...args);
   }
 };
-const DB = 'pretrip-ppe';
+const DB = 'pretrip-ppe-haadtip';
 const UA = 'zt-test'; // marks the test sessions
 const win = process.platform === 'win32';
 
@@ -156,11 +156,11 @@ function cleanup() {
     sql(`DELETE FROM ppe_inspection_results WHERE ppe_inspection_id IN (SELECT id FROM ppe_inspections WHERE inspect_date = ${q(TODAY)} AND employee_id = 'EMP01');
          DELETE FROM ppe_inspections WHERE inspect_date = ${q(TODAY)} AND employee_id = 'EMP01';
          DELETE FROM ppe_team_photos WHERE inspect_date = ${q(TODAY)};`);
-    for (const k of keys.filter(Boolean)) { try { wrangler(['r2', 'object', 'delete', `pretrip-inspection-photos/${k}`, '--local']); } catch { /* already gone */ } }
+    for (const k of keys.filter(Boolean)) { try { wrangler(['r2', 'object', 'delete', `pretrip-inspection-photos-haadtip/${k}`, '--local']); } catch { /* already gone */ } }
     created.ppe = false; created.photos = [];
   }
   // dashboard photos uploaded by the return-mileage tests (their rows go with the ZT- work records below)
-  for (const k of created.odo ?? []) { try { wrangler(['r2', 'object', 'delete', `pretrip-inspection-photos/${k}`, '--local']); } catch { /* already gone */ } }
+  for (const k of created.odo ?? []) { try { wrangler(['r2', 'object', 'delete', `pretrip-inspection-photos-haadtip/${k}`, '--local']); } catch { /* already gone */ } }
   created.odo = [];
   // store photos made by the tests: the rows, then their files in the LOCAL R2
   // work records started by the store-photo tests (on a real test vehicle, not ZT-)
@@ -170,7 +170,7 @@ function cleanup() {
     const keys = sql(`SELECT r2_key FROM store_photos WHERE id IN (${sp}) AND r2_key IS NOT NULL UNION ALL SELECT r2_key FROM store_equipment_photos WHERE store_photo_id IN (${sp})
                       UNION ALL SELECT r2_key FROM store_safety_photos WHERE store_photo_id IN (${sp})`).map((x) => x.r2_key);
     sql(`DELETE FROM store_photos WHERE id IN (${sp})`);
-    for (const k of keys) { try { wrangler(['r2', 'object', 'delete', `pretrip-inspection-photos/${k}`, '--local']); } catch { /* already gone */ } }
+    for (const k of keys) { try { wrangler(['r2', 'object', 'delete', `pretrip-inspection-photos-haadtip/${k}`, '--local']); } catch { /* already gone */ } }
     created.storePhotos = [];
   }
   // the test vehicles' work records, then the test rows themselves
@@ -463,7 +463,7 @@ async function storePhotoTests(admin, staffToken, otherToken) {
   check('database refuses a stop time before the start', /STORE_TIMER/.test(backwards), backwards);
 
   // "ลบ" under every photo: an equipment photo, or the store-front photo = the whole store
-  const fileExists = (k) => { try { wrangler(['r2', 'object', 'get', `pretrip-inspection-photos/${k}`, '--local', '--pipe']); return true; } catch { return false; } };
+  const fileExists = (k) => { try { wrangler(['r2', 'object', 'get', `pretrip-inspection-photos-haadtip/${k}`, '--local', '--pipe']); return true; } catch { return false; } };
   const rackKey = sql(`SELECT r2_key FROM store_equipment_photos WHERE store_photo_id = ${q(id ?? '')} AND slot = 'rack_after'`)[0]?.r2_key;
   r = await other('DELETE', `/api/store-photos/${id}/equipment/rack_after`);
   check("another team cannot delete an equipment photo (403)", r.st === 403, r);

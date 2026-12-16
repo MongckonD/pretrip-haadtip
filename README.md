@@ -1,4 +1,13 @@
-# D-Trip · Delivery Team App
+# D-Trip · หาดทิพย์ (Haad Thip)
+
+> **โปรเจกต์นี้คือเว็บของหาดทิพย์เท่านั้น** แยกจากโปรเจกต์ไทยน้ำทิพย์ (`D:\Pre_trip`) เมื่อ 2026-12-16
+> - เว็บ: https://dtrip-haadtip.heyrockydev.com · Worker `d-trip-haadtip`
+> - ฐานข้อมูล D1 `pretrip-ppe-haadtip` · R2 `pretrip-inspection-photos-haadtip`, `pretrip-driver-licenses-haadtip`
+> - deploy: `npm run deploy` · migration: `npm run db:migrate:remote`
+> - migration 0001–0040 เหมือนโปรเจกต์เดิม ตั้งแต่ 0041 เป็นของหาดทิพย์เอง (เช่น ระบบสาขา)
+> - แก้บั๊กในส่วนที่ใช้ร่วมกัน ต้องแก้ทั้งสองโปรเจกต์
+
+## D-Trip · Delivery Team App
 
 ระบบสำหรับทีมส่งสินค้า: ตรวจรถก่อนออกงาน, ตรวจ PPE, บันทึกเวลาการทำงาน, เวลาร้านค้า และส่งมอบเงินที่สาขา
 พร้อมหน้าผู้ดูแลระบบสำหรับอนุมัติ ดูรายงาน และดาวน์โหลดข้อมูล

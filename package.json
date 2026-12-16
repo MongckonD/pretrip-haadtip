@@ -1,5 +1,5 @@
 {
-  "name": "pretrip-ppe-check",
+  "name": "d-trip-haadtip",
   "private": true,
   "version": "1.1.0",
   "type": "module",
@@ -13,8 +13,8 @@
     "typecheck": "tsc -b",
     "test:delivery": "node tests/delivery-plan.test.mjs",
     "check:popups": "node tests/no-popups.mjs",
-    "db:migrate:local": "wrangler d1 migrations apply pretrip-ppe --local",
-    "db:migrate:remote": "wrangler d1 migrations apply pretrip-ppe --remote",
+    "db:migrate:local": "wrangler d1 migrations apply pretrip-ppe-haadtip --local",
+    "db:migrate:remote": "wrangler d1 migrations apply pretrip-ppe-haadtip --remote",
     "cf-types": "wrangler types worker/worker-configuration.d.ts",
     "deploy": "npm run build && wrangler deploy"
   },

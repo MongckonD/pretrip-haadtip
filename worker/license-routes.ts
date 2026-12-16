@@ -5,7 +5,7 @@
  *   POST /api/me/license           send a new license: photo + name, number, expiry (user, multipart)
  *   GET  /api/licenses             every employee's license status               (admin)
  *   GET  /api/licenses/:id/photo   license photo                                 (admin, or the owner)
- * Photos live in their own private R2 bucket (binding LICENSES = pretrip-driver-licenses) as
+ * Photos live in their own private R2 bucket (binding LICENSES = pretrip-driver-licenses-haadtip) as
  * licenses/<user>/<uuid>.jpg; D1 keeps only the key. Sending a new license replaces the old one and deletes its photo.
  * Staff cannot use the rest of the app until they have a current license on file (gate in index.ts).
  */
