@@ -44,7 +44,7 @@ export function AdminHomePage({ go }: { go: (tab: string) => void }) {
       </section>
 
       {/* admin กลาง looking at every branch: one line per branch for the day */}
-      {master.central && master.viewBranch === null && <BranchOverview refreshKey={refreshKey} />}
+      {master.central && <BranchOverview refreshKey={refreshKey} />}
 
       {/* ข้อมูลเวลาร้านค้า (store log + money handover) */}
       {FEATURES.storeLog && (

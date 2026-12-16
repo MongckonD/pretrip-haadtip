@@ -12,7 +12,8 @@
 import { useEffect, useState } from 'react';
 import { useMaster, type MasterCtx } from '../components/MasterContext';
 import { RefreshButton } from '../components/RefreshButton';
-import { adminStoreLog, listPpeInspections, listTripActivities, listVehicleInspections } from '../lib/api';
+import { adminStoreLog, listPpeInspections, listTripActivities, listVehicleInspections, withBranch } from '../lib/api';
+import { BranchFilterField } from '../components/BranchesPanel';
 import { activeStores, cancelText, storeMin, tm, travelMin } from '../lib/storeLog';
 import { FEATURES } from '../lib/features';
 import { storeTypeName, type StoreType } from '../lib/storeVisit';
@@ -167,10 +168,10 @@ const lastDay = (month: string) => { const d = new Date(`${month}-01T00:00`); d.
 interface Part { key?: string; title?: string; note?: string; table: Table }
 
 /** the open tab's tables for the month (only that tab is read) */
-function useTabData(tab: Tab, month: string, reloadKey: number) {
+function useTabData(tab: Tab, month: string, reloadKey: number, branch: number | null) {
   const master = useMaster();
   const [state, setState] = useState<{ key: string; tables: Part[] | null; error: string }>({ key: '', tables: null, error: '' });
-  const key = `${tab}|${month}`;
+  const key = `${tab}|${month}|${branch ?? 'all'}`;
   useEffect(() => {
     let alive = true;
     setState({ key, tables: null, error: '' });
@@ -190,7 +191,7 @@ function useTabData(tab: Tab, month: string, reloadKey: number) {
         ...(r.money ? [{ key: 'storelog-money', title: r.arrive ? 'เวลาถึงสาขา / ส่งมอบเงิน' : 'เวลาส่งมอบเงินที่สาขา', note: '1 แถว = รถ 1 คัน / วัน', table: moneyTable(r) }] : []),
       ];
     };
-    load().then((tables) => { if (alive) setState({ key, tables, error: '' }); })
+    withBranch(branch, load).then((tables) => { if (alive) setState({ key, tables, error: '' }); })
       .catch((e) => { if (alive) setState({ key, tables: null, error: errMsg(e) }); });
     return () => { alive = false; };
   }, [key, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -204,7 +205,9 @@ export function DataPage({ month, setMonth }: { month: string; setMonth: (m: str
   const cur = tabs.find((t) => t.key === tab) ?? tabs[0];
   // "รีเฟรช": read the open tab again
   const [reloadKey, setReloadKey] = useState(0);
-  const { tables, error } = useTabData(cur.key, month, reloadKey);
+  // สาขา (admin กลาง; null = every branch)
+  const [branch, setBranch] = useState<number | null>(null);
+  const { tables, error } = useTabData(cur.key, month, reloadKey, branch);
 
   return (
     <>
@@ -215,6 +218,7 @@ export function DataPage({ month, setMonth }: { month: string; setMonth: (m: str
             <span className="note">ข้อมูลดิบรายเดือน</span>
           </div>
           <div className="row">
+            <BranchFilterField inline value={branch} onChange={setBranch} />
             <label className="month-pick">เดือน<input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></label>
             <RefreshButton onRefresh={() => setReloadKey((k) => k + 1)} />
           </div>

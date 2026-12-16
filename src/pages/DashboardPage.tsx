@@ -10,7 +10,8 @@ import { RefreshButton } from '../components/RefreshButton';
 import { useEffect, useMemo, useState } from 'react';
 import { BarChart, PctBarChart } from '../components/Charts';
 import { useMaster } from '../components/MasterContext';
-import { listPpeInspections, listTripActivities, listVehicleInspections } from '../lib/api';
+import { listPpeInspections, listTripActivities, listVehicleInspections, withBranch } from '../lib/api';
+import { BranchFilterField } from '../components/BranchesPanel';
 import type { PpeInspection, TripActivity, VehicleInspection } from '../lib/types';
 import { daysInMonth, downloadText, errMsg, toCsv, today } from '../lib/utils';
 import { DownloadIcon } from '../components/Icons';
@@ -22,8 +23,8 @@ const nextMonth = (m: string) => { const d = new Date(`${m}-01T00:00`); d.setMon
 const hm = (min: number) => `${Math.floor(min / 60)}:${String(Math.round(min) % 60).padStart(2, '0')}`;
 const pct1 = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
 
-async function loadMonth(m: string): Promise<Month> {
-  const [veh, ppe, trips] = await Promise.all([listVehicleInspections({ month: m }), listPpeInspections({ month: m }), listTripActivities({ month: m })]);
+async function loadMonth(m: string, branch: number | null): Promise<Month> {
+  const [veh, ppe, trips] = await withBranch(branch, () => Promise.all([listVehicleInspections({ month: m }), listPpeInspections({ month: m }), listTripActivities({ month: m })]));
   return { veh, ppe, trips };
 }
 
@@ -52,15 +53,17 @@ export function DashboardPage({ month, setMonth }: { month: string; setMonth: (m
 
   // only the chosen month is loaded (no previous month: half the D1 reads); "รีเฟรช" bumps reloadKey
   const [reloadKey, setReloadKey] = useState(0);
+  // สาขา (admin กลาง; null = every branch)
+  const [branch, setBranch] = useState<number | null>(null);
   useEffect(() => {
     let alive = true;
     if (!reloadKey) setCur(null); // a refresh keeps the charts on screen until the new data is in
     setError('');
-    loadMonth(month)
+    loadMonth(month, branch)
       .then((a) => { if (alive) setCur(a); })
       .catch((e) => { if (alive) setError(errMsg(e)); });
     return () => { alive = false; };
-  }, [month, reloadKey]);
+  }, [month, reloadKey, branch]);
 
   const s = useMemo(() => (cur ? stats(cur) : null), [cur]);
 
@@ -211,6 +214,7 @@ export function DashboardPage({ month, setMonth }: { month: string; setMonth: (m
         <div className="row spread">
           <div><b>ภาพรวมประจำเดือน</b></div>
           <div className="row">
+            <BranchFilterField inline value={branch} onChange={(v) => { setBranch(v); setReloadKey(0); }} />
             <button type="button" className="btn ghost sm" onClick={() => setMonth(prevMonth(month))} aria-label="เดือนก่อน">‹</button>
             <input type="month" aria-label="เดือน" value={month} max={today().slice(0, 7)} onChange={(e) => e.target.value && setMonth(e.target.value)} />
             <button type="button" className="btn ghost sm" disabled={month >= today().slice(0, 7)} onClick={() => setMonth(nextMonth(month))} aria-label="เดือนถัดไป">›</button>

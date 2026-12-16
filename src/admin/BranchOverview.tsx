@@ -1,15 +1,13 @@
 /**
  * หน้าหลัก (admin กลาง, every branch): one row per branch for a day — vehicles, checks done, waiting for approval,
- * approved, not approved, with an item ไม่ผ่าน, PPE people, work days started. Tapping a branch shows that
- * branch on every admin page (the สาขา picker at the top).
+ * approved, not approved, with an item ไม่ผ่าน, PPE people, work days started. One branch in detail: the สาขา
+ * box in each page's filters.
  */
 import { useEffect, useState } from 'react';
 import { branchSummary, type BranchDayRow } from '../lib/api';
 import { errMsg, today } from '../lib/utils';
-import { useMaster } from '../components/MasterContext';
 
 export function BranchOverview({ refreshKey }: { refreshKey: number }) {
-  const { setViewBranch } = useMaster();
   const [date, setDate] = useState(today());
   const [rows, setRows] = useState<BranchDayRow[] | null>(null);
   const [error, setError] = useState('');
@@ -35,7 +33,7 @@ export function BranchOverview({ refreshKey }: { refreshKey: number }) {
       <div className="row spread bo-head">
         <div>
           <h2 className="flush">ภาพรวมทุกสาขา</h2>
-          <span className="note">แตะชื่อสาขาเพื่อดูเฉพาะสาขานั้นในทุกหน้า</span>
+          <span className="note">ดูรายละเอียดทีละสาขา: เลือก "สาขา" ในช่องค้นหาของแต่ละหน้า</span>
         </div>
         <div className="row">
           <label className="bo-idle"><input type="checkbox" checked={hideIdle} onChange={(e) => setHideIdle(e.target.checked)} /> ซ่อนสาขาที่ยังไม่มีข้อมูล</label>
@@ -51,8 +49,7 @@ export function BranchOverview({ refreshKey }: { refreshKey: number }) {
             <tbody>
               {shown.map((r) => (
                 <tr key={r.branch_id ?? 'none'} className={idle(r) ? 'vs-none' : ''}>
-                  <td>{r.branch_id === null ? <span className="note">{r.name}</span>
-                    : <button type="button" className="linkish" onClick={() => setViewBranch(r.branch_id)}>{r.name}</button>}</td>
+                  <td>{r.branch_id === null ? <span className="note">{r.name}</span> : <b>{r.name}</b>}</td>
                   {cols.map(([k]) => {
                     const n = Number(r[k]) || 0;
                     const warn = n > 0 && (k === 'pending' || k === 'rejected' || k === 'failed');

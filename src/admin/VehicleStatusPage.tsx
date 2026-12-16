@@ -13,7 +13,8 @@ import { AlertIcon, BadgeCheckIcon, CheckCircleIcon, HourglassIcon, ImageIcon, L
 import { Lightbox, type LightboxPhoto } from '../components/Lightbox';
 import { useMaster } from '../components/MasterContext';
 import { useToast } from '../components/Toast';
-import { listPpeInspections, listVehicleInspections, setVehicleApproval, setVehicleRejection, signedUrls } from '../lib/api';
+import { listPpeInspections, listVehicleInspections, setVehicleApproval, setVehicleRejection, signedUrls, withBranch } from '../lib/api';
+import { BranchFilterField } from '../components/BranchesPanel';
 import { FEATURES } from '../lib/features';
 import type { PpeInspection, VehicleInspection } from '../lib/types';
 import { errMsg, today } from '../lib/utils';
@@ -49,8 +50,9 @@ interface Row {
   key: string; date: string; plate: string; status: Status; check?: VehicleInspection;
   dman: string; helpers: string; fail: number; filled: number; photos: number; ppeOk: number; ppeTotal: number;
 }
-interface Filters { from: string; to: string; plate: string; dman: string; check: '' | 'pass' | 'fail' }
-const todayFilters = (): Filters => ({ from: today(), to: today(), plate: '', dman: '', check: '' });
+/** branch: สาขา (admin กลาง; null = every branch) */
+interface Filters { from: string; to: string; plate: string; dman: string; check: '' | 'pass' | 'fail'; branch: number | null }
+const todayFilters = (): Filters => ({ from: today(), to: today(), plate: '', dman: '', check: '', branch: null });
 
 /* ---------------- page ---------------- */
 
@@ -80,10 +82,10 @@ export function VehicleStatusPage() {
   const load = useCallback(async () => {
     const opts = { from: applied.from, to: applied.to };
     try {
-      const [v, p] = await Promise.all([listVehicleInspections(opts), listPpeInspections(opts)]);
+      const [v, p] = await withBranch(applied.branch, () => Promise.all([listVehicleInspections(opts), listPpeInspections(opts)]));
       setChecks(v); setPpe(p); setError('');
     } catch (e) { setError(errMsg(e)); }
-  }, [applied.from, applied.to]);
+  }, [applied.from, applied.to, applied.branch]);
   useEffect(() => { setChecks(null); load(); }, [load]);
   // keep the board current while it shows today (new checks arrive during the morning); past ranges never change
   // by themselves, so they are not re-read (saves D1 rows read)
@@ -113,14 +115,14 @@ export function VehicleStatusPage() {
     if (singleDay) {
       const checked = new Set(checks.map((c) => c.plate));
       for (const v of vehicles) {
-        if (!v.active || checked.has(v.plate)) continue;
+        if (!v.active || checked.has(v.plate) || (applied.branch !== null && v.branch_id !== applied.branch)) continue;
         rows.push({ key: `none-${v.plate}`, date: applied.from, plate: v.plate, status: 'none', dman: '', helpers: '', fail: 0, filled: 0, photos: 0, ppeOk: 0, ppeTotal: 0 });
       }
     }
     const order: Record<Status, number> = { wait: 0, bad: 1, ppe: 2, ok: 3, none: 4 };
     return rows.sort((a, b) => b.date.localeCompare(a.date) || order[a.status] - order[b.status]
       || (b.check?.inspect_time ?? '').localeCompare(a.check?.inspect_time ?? '') || a.plate.localeCompare(b.plate, 'th'));
-  }, [checks, ppe, vehicles, nameOf, singleDay, applied.from]);
+  }, [checks, ppe, vehicles, nameOf, singleDay, applied.from, applied.branch]);
 
   // filters (plate / D-Man / result) first, then the status chip
   const has = (cell: string, q: string) => !q || cell.toLowerCase().includes(q.trim().toLowerCase());
@@ -137,12 +139,13 @@ export function VehicleStatusPage() {
     if (next.from > next.to) return setMsg('วันที่เริ่มต้องไม่เกินวันที่สิ้นสุด');
     if ((Date.parse(next.to) - Date.parse(next.from)) / 86_400_000 > 366) return setMsg('เลือกช่วงวันที่ได้ไม่เกิน 1 ปี');
     setMsg(''); setDraft(next);
-    if (next.from === applied.from && next.to === applied.to) load();
+    if (next.from === applied.from && next.to === applied.to && next.branch === applied.branch) load();
     setApplied(next);
   }
   const quick = (from: string, to: string) => search({ ...draft, from, to });
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setDraft((f) => ({ ...f, [k]: v }));
-  const plateOpts = useMemo(() => [...vehicles].sort((a, b) => a.plate.localeCompare(b.plate, 'th')).map((v) => ({ value: v.plate })), [vehicles]);
+  const plateOpts = useMemo(() => vehicles.filter((v) => draft.branch === null || v.branch_id === draft.branch)
+    .sort((a, b) => a.plate.localeCompare(b.plate, 'th')).map((v) => ({ value: v.plate })), [vehicles, draft.branch]);
   const peopleOpts = useMemo(() => employees.filter((e) => e.name && !e.hidden).map((e) => ({ value: e.name, label: e.code ? `${e.name} (${e.code})` : e.name })), [employees]);
 
   async function run(id: string, fn: () => Promise<void>, ok: string) {
@@ -185,6 +188,7 @@ export function VehicleStatusPage() {
             <input type="date" aria-label="วันที่ตรวจจาก" value={draft.from} max={today()} onChange={(e) => set('from', e.target.value)} /></label>
           <label className="rp-field"><span className="ro-label">วันที่ตรวจถึง</span>
             <input type="date" aria-label="วันที่ตรวจถึง" value={draft.to} max={today()} onChange={(e) => set('to', e.target.value)} /></label>
+          <BranchFilterField value={draft.branch} onChange={(v) => set('branch', v)} />
           <div className="rp-field"><span className="ro-label">ทะเบียนรถ</span>
             <ComboText value={draft.plate} onChange={(v) => set('plate', v)} options={plateOpts} blank="— ทั้งหมด —" ariaLabel="ค้นหา ทะเบียนรถ" onEnter={() => search()} /></div>
           <div className="rp-field"><span className="ro-label">D-Man</span>

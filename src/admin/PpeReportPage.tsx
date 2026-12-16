@@ -7,7 +7,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ComboText } from '../components/Fields';
 import { useMaster } from '../components/MasterContext';
-import { listPpeInspections, listVehicleInspections, signedUrls } from '../lib/api';
+import { listPpeInspections, listVehicleInspections, signedUrls, withBranch } from '../lib/api';
+import { BranchFilterField } from '../components/BranchesPanel';
 import { Lightbox } from '../components/Lightbox';
 import type { PpeInspection, PpeResult, VehicleInspection } from '../lib/types';
 import { AlertIcon, CheckCircleIcon, HourglassIcon, ListIcon, PercentIcon, SearchIcon, UsersIcon } from '../components/Icons';
@@ -31,8 +32,9 @@ interface Row {
   /** รูปทีม PPE of that vehicle and day (photo path, '' = none) */
   photo: string;
 }
-interface Filters { from: string; to: string; emp: string; plate: string; result: '' | Result; item: string }
-const todayFilters = (): Filters => ({ from: today(), to: today(), emp: '', plate: '', result: '', item: '' });
+/** branch: สาขา (admin กลาง; null = every branch) */
+interface Filters { from: string; to: string; emp: string; plate: string; result: '' | Result; item: string; branch: number | null }
+const todayFilters = (): Filters => ({ from: today(), to: today(), emp: '', plate: '', result: '', item: '', branch: null });
 
 const mdy = (iso: string) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}`;
 const isoDay = (d: Date) => d.toLocaleDateString('sv-SE');
@@ -57,10 +59,10 @@ export function PpeReportPage() {
   const load = useCallback(async () => {
     const opts = { from: applied.from, to: applied.to };
     try {
-      const [veh, ppe] = await Promise.all([listVehicleInspections(opts), listPpeInspections(opts)]);
+      const [veh, ppe] = await withBranch(applied.branch, () => Promise.all([listVehicleInspections(opts), listPpeInspections(opts)]));
       setData({ veh, ppe }); setError('');
     } catch (e) { setError(errMsg(e)); }
-  }, [applied.from, applied.to]);
+  }, [applied.from, applied.to, applied.branch]);
   useEffect(() => { setData(null); load(); }, [load]);
 
   /** person-days: every crew member of the day's vehicle checks + anyone with a PPE sheet */
@@ -100,13 +102,14 @@ export function PpeReportPage() {
     if (next.from > next.to) return setMsg('วันที่เริ่มต้องไม่เกินวันที่สิ้นสุด');
     if ((Date.parse(next.to) - Date.parse(next.from)) / 86_400_000 > 366) return setMsg('เลือกช่วงวันที่ได้ไม่เกิน 1 ปี');
     setMsg(''); setDraft(next);
-    if (next.from === applied.from && next.to === applied.to) load();
+    if (next.from === applied.from && next.to === applied.to && next.branch === applied.branch) load();
     setApplied(next);
   }
   const quick = (from: string, to: string) => search({ ...draft, from, to });
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setDraft((f) => ({ ...f, [k]: v }));
   const empOpts = useMemo(() => employees.filter((e) => e.name && !e.hidden).map((e) => ({ value: e.name, label: e.code ? `${e.name} (${e.code})` : e.name })), [employees]);
-  const plateOpts = useMemo(() => [...vehicles].sort((a, b) => a.plate.localeCompare(b.plate, 'th')).map((v) => ({ value: v.plate })), [vehicles]);
+  const plateOpts = useMemo(() => vehicles.filter((v) => draft.branch === null || v.branch_id === draft.branch)
+    .sort((a, b) => a.plate.localeCompare(b.plate, 'th')).map((v) => ({ value: v.plate })), [vehicles, draft.branch]);
 
   // cards over the rows found
   const expected = rows.filter((r) => r.expected).length;
@@ -139,6 +142,7 @@ export function PpeReportPage() {
             <input type="date" aria-label="วันที่ตรวจถึง" value={draft.to} max={today()} onChange={(e) => set('to', e.target.value)} /></label>
           <div className="rp-field"><span className="ro-label">พนักงาน</span>
             <ComboText value={draft.emp} onChange={(v) => set('emp', v)} options={empOpts} blank="— ทั้งหมด —" ariaLabel="ค้นหา พนักงาน" onEnter={() => search()} /></div>
+          <BranchFilterField value={draft.branch} onChange={(v) => set('branch', v)} />
           <div className="rp-field"><span className="ro-label">ทะเบียนรถ</span>
             <ComboText value={draft.plate} onChange={(v) => set('plate', v)} options={plateOpts} blank="— ทั้งหมด —" ariaLabel="ค้นหา ทะเบียนรถ" onEnter={() => search()} /></div>
           <label className="rp-field"><span className="ro-label">ผลการตรวจ</span>

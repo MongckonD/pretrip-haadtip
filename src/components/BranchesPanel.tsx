@@ -128,3 +128,29 @@ export function BranchFilterSelect({ value, onChange, counts }: {
     </select>
   );
 }
+
+/**
+ * "สาขา" box in a page's search filters (admin กลาง only; admin สาขา and staff see one branch anyway → nothing).
+ * Empty = every branch. The page passes the chosen id to withBranch() when it loads its data.
+ */
+export function BranchFilterField({ value, onChange, inline }: { value: number | null; onChange: (id: number | null) => void; inline?: boolean }) {
+  const { central, branchList } = useMaster();
+  if (!central) return null;
+  // in a header row (month pages, licences): label and box side by side
+  if (inline) return (
+    <label className="month-pick">สาขา
+      <select aria-label="สาขา" value={value ?? ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
+        <option value="">ทุกสาขา</option>
+        {branchList.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+      </select>
+    </label>
+  );
+  return (
+    <div className="rp-field"><span className="ro-label">สาขา</span>
+      <select aria-label="ค้นหา สาขา" value={value ?? ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
+        <option value="">— ทุกสาขา —</option>
+        {branchList.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+      </select>
+    </div>
+  );
+}

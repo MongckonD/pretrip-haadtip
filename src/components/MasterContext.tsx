@@ -23,9 +23,6 @@ export interface MasterCtx extends Master {
   branchNameOf: (id?: number | null) => string;
   /** the header line: "สาขาหาดใหญ่" · "ทุกสาขา" (admin กลาง) · "ยังไม่ระบุสาขา" ('' in test mode) */
   branchLabel: string;
-  /** สาขา view of the admin pages (admin กลาง): null = every branch. `vehicles` is already cut to it. */
-  viewBranch: number | null;
-  setViewBranch: (id: number | null) => void;
 }
 
 export const MasterContext = createContext<MasterCtx | null>(null);
@@ -39,17 +36,12 @@ export function useMaster() {
 /** "650123 · สมชาย ใจดี" for one employee */
 export const employeeLabel = (e: Employee) => [e.code, e.name].filter(Boolean).join(' · ') || 'พนักงาน (ยังไม่มีชื่อและรหัส)';
 
-export function buildMasterCtx(m: Master, reload: () => Promise<void>, viewBranch: number | null = null,
-  setViewBranch: (id: number | null) => void = () => {}): MasterCtx {
+export function buildMasterCtx(m: Master, reload: () => Promise<void>): MasterCtx {
   const byId = new Map(m.employees.map((e) => [e.id, e]));
   const branchList = m.branches ?? [];
   const branchNameOf = (id?: number | null) => (id == null ? '' : branchList.find((b) => b.id === id)?.name ?? '');
   return {
     ...m,
-    // a branch picked: its vehicles only (plate pick lists); employees stay whole so old records keep their names
-    vehicles: viewBranch === null ? m.vehicles : m.vehicles.filter((v) => v.branch_id === viewBranch),
-    viewBranch,
-    setViewBranch,
     branchList,
     branchNameOf,
     branchLabel: !m.branches ? '' : m.central ? 'ทุกสาขา' : m.my_branch != null ? `สาขา${branchNameOf(m.my_branch)}` : 'ยังไม่ระบุสาขา',

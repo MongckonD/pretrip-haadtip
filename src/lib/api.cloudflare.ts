@@ -49,23 +49,21 @@ export interface AppUser {
 export const UNAUTHORIZED_EVENT = 'pretrip:unauthorized';
 
 /**
- * สาขา view (admin กลาง, เฟส 3): the branch picked at the top of the admin pages, or null = every branch.
- * Sent on reads as x-pretrip-branch; the Worker then filters every list to that branch (worker/index.ts).
- * Kept in this browser so a refresh stays on the same branch.
+ * สาขา filter (admin กลาง, เฟส 3): the reads started inside withBranch(id, fn) carry x-pretrip-branch: id and the
+ * Worker answers them for that branch only (worker/index.ts). null / undefined = every branch.
+ * Each page passes the สาขา chosen in its own filter box. The header is set while fn runs synchronously, which is
+ * when every call() builds its headers (before its first await), so parallel loads of other pages are not affected.
  */
-const VIEW_KEY = 'pretrip:view-branch';
-let viewBranch: number | null = (() => {
-  try { const v = Number(localStorage.getItem(VIEW_KEY)); return Number.isSafeInteger(v) && v > 0 ? v : null; } catch { return null; }
-})();
-export const getViewBranch = () => viewBranch;
-export function setViewBranch(id: number | null) {
-  viewBranch = id;
-  try { if (id === null) localStorage.removeItem(VIEW_KEY); else localStorage.setItem(VIEW_KEY, String(id)); } catch { /* private mode */ }
+let reqBranch: number | null = null;
+export function withBranch<T>(branch: number | null | undefined, fn: () => Promise<T>): Promise<T> {
+  const prev = reqBranch;
+  reqBranch = branch ?? null;
+  try { return fn(); } finally { reqBranch = prev; }
 }
 
 async function call<T>(method: string, path: string, body?: unknown, raw?: Blob | FormData): Promise<T> {
   const headers: Record<string, string> = { 'x-requested-with': 'pretrip' };
-  if (method === 'GET' && viewBranch !== null && !onStaffPage()) headers['x-pretrip-branch'] = String(viewBranch);
+  if (method === 'GET' && reqBranch !== null && !onStaffPage()) headers['x-pretrip-branch'] = String(reqBranch);
   // โหมดพนักงาน: calls from the staff page run as staff for an admin linked to an employee (worker/index.ts)
   if (onStaffPage()) headers['x-pretrip-mode'] = 'staff';
   let payload: BodyInit | undefined;

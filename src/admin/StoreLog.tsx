@@ -13,7 +13,8 @@ import { ComboText } from '../components/Fields';
 import { BoxIcon, CameraIcon, CheckCircleIcon, ImageIcon, SearchIcon, StoreIcon, TruckIcon } from '../components/Icons';
 import { Lightbox, type LightboxPhoto } from '../components/Lightbox';
 import { useMaster } from '../components/MasterContext';
-import { adminStoreLog } from '../lib/api';
+import { adminStoreLog, withBranch } from '../lib/api';
+import { BranchFilterField } from '../components/BranchesPanel';
 import { activeStores, cancelText, storeMin, tm, travelMin } from '../lib/storeLog';
 import { FEATURES } from '../lib/features';
 import { storeTypeName, type StoreType } from '../lib/storeVisit';
@@ -53,8 +54,9 @@ const firstStore = (d: StoreLogDay) => activeStores(d.stores)[0]?.time ?? '';
 const lastStore = (d: StoreLogDay) => { const a = activeStores(d.stores); return a.length ? a[a.length - 1].time : ''; };
 const timerText = (s: StorePhoto) => (!s.started_at ? 'ยังไม่จับเวลา' : !s.ended_at ? `${t(s.started_at)} – กำลังจับเวลา` : `${t(s.started_at)} – ${t(s.ended_at)}`);
 
-interface Filters { from: string; to: string; plate: string }
-const todayOnly = (): Filters => ({ from: today(), to: today(), plate: '' });
+/** branch: สาขา (admin กลาง; null = every branch) */
+interface Filters { from: string; to: string; plate: string; branch: number | null }
+const todayOnly = (): Filters => ({ from: today(), to: today(), plate: '', branch: null });
 
 export function StoreLog({ refreshKey }: { refreshKey: number }) {
   const [draft, setDraft] = useState<Filters>(todayOnly);
@@ -65,8 +67,8 @@ export function StoreLog({ refreshKey }: { refreshKey: number }) {
 
   const load = useCallback(async () => {
     setError('');
-    try { setData(await adminStoreLog(applied.from, applied.to)); } catch (e) { setError(errMsg(e)); }
-  }, [applied.from, applied.to]);
+    try { setData(await withBranch(applied.branch, () => adminStoreLog(applied.from, applied.to))); } catch (e) { setError(errMsg(e)); }
+  }, [applied.from, applied.to, applied.branch]);
   useEffect(() => { setData(null); void load(); }, [load]);
   // the home page's refresh (button / every 2 minutes on today)
   useEffect(() => { if (refreshKey) void load(); }, [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -82,14 +84,15 @@ export function StoreLog({ refreshKey }: { refreshKey: number }) {
     if ((Date.parse(next.to) - Date.parse(next.from)) / 86_400_000 > 30) return setMsg('เลือกช่วงวันที่ได้ไม่เกิน 31 วัน');
     setMsg('');
     setDraft(next);
-    if (next.from === applied.from && next.to === applied.to) void load(); // same range: fetch fresh data
+    if (next.from === applied.from && next.to === applied.to && next.branch === applied.branch) void load(); // same range: fetch fresh data
     setApplied(next);
   }
   const quick = (from: string, to: string) => search({ ...draft, from, to });
   const lastMonthDay = addDays(monthStart(today()), -1);
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setDraft((f) => ({ ...f, [k]: v }));
   const { vehicles } = useMaster();
-  const plateOpts = useMemo(() => [...vehicles].sort((a, b) => a.plate.localeCompare(b.plate, 'th')).map((v) => ({ value: v.plate })), [vehicles]);
+  const plateOpts = useMemo(() => vehicles.filter((v) => draft.branch === null || v.branch_id === draft.branch)
+    .sort((a, b) => a.plate.localeCompare(b.plate, 'th')).map((v) => ({ value: v.plate })), [vehicles, draft.branch]);
 
   return (
     <>
@@ -104,6 +107,7 @@ export function StoreLog({ refreshKey }: { refreshKey: number }) {
             <span className="ro-label">วันที่ถึง</span>
             <input type="date" aria-label="วันที่ถึง" value={draft.to} max={today()} onChange={(e) => set('to', e.target.value)} />
           </label>
+          <BranchFilterField value={draft.branch} onChange={(v) => set('branch', v)} />
           <div className="rp-field">
             <span className="ro-label">ทะเบียนรถ</span>
             <ComboText value={draft.plate} onChange={(v) => set('plate', v)} blank="— ทั้งหมด —" ariaLabel="ค้นหา ทะเบียนรถ" onEnter={() => search()} options={plateOpts} />

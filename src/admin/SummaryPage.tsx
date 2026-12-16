@@ -12,7 +12,8 @@ import { ConfirmButton } from '../components/ConfirmButton';
 import { ComboText } from '../components/Fields';
 import { useMaster } from '../components/MasterContext';
 import { useToast } from '../components/Toast';
-import { adminEndWork, listPpeInspections, listTripActivities, listVehicleInspections, setVehicleApproval } from '../lib/api';
+import { adminEndWork, listPpeInspections, listTripActivities, listVehicleInspections, setVehicleApproval, withBranch } from '../lib/api';
+import { BranchFilterField } from '../components/BranchesPanel';
 import { FEATURES } from '../lib/features';
 import { approveText } from './VehicleStatusPage';
 import type { PpeInspection, TripActivity, VehicleInspection } from '../lib/types';
@@ -48,24 +49,26 @@ interface Row {
 interface Filters {
   from: string; to: string; plate: string; dman: string; h1: string; h2: string;
   check: '' | 'pass' | 'fail'; status: '' | Status;
+  /** สาขา (admin กลาง; null = every branch) */
+  branch: number | null;
 }
-const thisMonth = (): Filters => ({ from: monthStart(today()), to: today(), plate: '', dman: '', h1: '', h2: '', check: '', status: '' });
+const thisMonth = (): Filters => ({ from: monthStart(today()), to: today(), plate: '', dman: '', h1: '', h2: '', check: '', status: '', branch: null });
 const NONE = '(ไม่มี)';
 const has = (cell: string, q: string) => !q || (q === NONE ? !cell : cell.toLowerCase().includes(q.trim().toLowerCase()));
 
 /* ---------------- data ---------------- */
 
-function useRangeData(from: string, to: string) {
+function useRangeData(from: string, to: string, branch: number | null) {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     setError('');
     const opts = { from, to };
     try {
-      const [veh, ppe, trips] = await Promise.all([listVehicleInspections(opts), listPpeInspections(opts), listTripActivities(opts)]);
+      const [veh, ppe, trips] = await withBranch(branch, () => Promise.all([listVehicleInspections(opts), listPpeInspections(opts), listTripActivities(opts)]));
       setData({ veh, ppe, trips });
     } catch (e) { setError(errMsg(e)); }
-  }, [from, to]);
+  }, [from, to, branch]);
   useEffect(() => { setData(null); load(); }, [load]);
   return { data, error, load };
 }
@@ -104,7 +107,7 @@ function applyFilters(rows: Row[], f: Filters): Row[] {
 export function SummaryPage() {
   const [draft, setDraft] = useState<Filters>(thisMonth);
   const [applied, setApplied] = useState<Filters>(thisMonth);
-  const { data, error, load } = useRangeData(applied.from, applied.to);
+  const { data, error, load } = useRangeData(applied.from, applied.to, applied.branch);
   const all = useRows(data);
   const rows = useMemo(() => applyFilters(all, applied), [all, applied]);
   const [msg, setMsg] = useState('');
@@ -116,7 +119,7 @@ export function SummaryPage() {
     if ((Date.parse(next.to) - Date.parse(next.from)) / 86_400_000 > 366) return setMsg('เลือกช่วงวันที่ได้ไม่เกิน 1 ปี');
     setMsg('');
     setDraft(next);
-    if (next.from === applied.from && next.to === applied.to) load(); // same range: fetch fresh data
+    if (next.from === applied.from && next.to === applied.to && next.branch === applied.branch) load(); // same range: fetch fresh data
     setApplied(next);
   }
   /** quick ranges search straight away (keeping the other filters) */
@@ -126,7 +129,8 @@ export function SummaryPage() {
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setDraft((f) => ({ ...f, [k]: v }));
   // dropdown choices: every vehicle / every employee (not only those in the current results)
   const { vehicles, employees } = useMaster();
-  const plateOpts = useMemo(() => [...vehicles].sort((a, b) => a.plate.localeCompare(b.plate, 'th')).map((v) => ({ value: v.plate })), [vehicles]);
+  const plateOpts = useMemo(() => vehicles.filter((v) => draft.branch === null || v.branch_id === draft.branch)
+    .sort((a, b) => a.plate.localeCompare(b.plate, 'th')).map((v) => ({ value: v.plate })), [vehicles, draft.branch]);
   const peopleOpts = useMemo(() => employees.filter((e) => e.name && !e.hidden).map((e) => ({ value: e.name, label: e.code ? `${e.name} (${e.code})` : e.name })), [employees]);
   const box = (k: 'plate' | 'dman' | 'h1' | 'h2', label: string, withNone: boolean) => (
     <div className="rp-field">
@@ -149,6 +153,7 @@ export function SummaryPage() {
             <span className="ro-label">วันที่ตรวจถึง</span>
             <input type="date" aria-label="วันที่ตรวจถึง" value={draft.to} max={today()} onChange={(e) => set('to', e.target.value)} />
           </label>
+          <BranchFilterField value={draft.branch} onChange={(v) => set('branch', v)} />
           {box('plate', 'ทะเบียนรถ', false)}
           {box('dman', 'D-Man', false)}
           {box('h1', 'Helper1', true)}
@@ -195,7 +200,7 @@ export function SummaryPage() {
       {!data && !error && <div className="empty">กำลังโหลด…</div>}
       {data && <SummaryCards rows={rows} />}
       {data && <ReportTable rows={rows} from={applied.from} to={applied.to} onChanged={load} />}
-      {hoursOpen && <HoursDialog from={applied.from} to={applied.to} onClose={() => setHoursOpen(false)} />}
+      {hoursOpen && <HoursDialog from={applied.from} to={applied.to} branch={applied.branch} onClose={() => setHoursOpen(false)} />}
     </>
   );
 }
@@ -208,7 +213,7 @@ interface EmpHours { id: string; name: string; role: string; days: number; minut
  * Hours per employee for a date range: every crew member (D-Man / Helper1 / Helper2) of a vehicle-day gets that
  * day's work time. Only finished days count (a day still running is not added yet).
  */
-function HoursDialog({ from: from0, to: to0, onClose }: { from: string; to: string; onClose: () => void }) {
+function HoursDialog({ from: from0, to: to0, branch, onClose }: { from: string; to: string; branch: number | null; onClose: () => void }) {
   const { employees, nameOf, codeOf } = useMaster();
   const [from, setFrom] = useState(from0);
   const [to, setTo] = useState(to0);
@@ -220,11 +225,11 @@ function HoursDialog({ from: from0, to: to0, onClose }: { from: string; to: stri
   useEffect(() => {
     let alive = true;
     setData(null); setError('');
-    Promise.all([listVehicleInspections(range), listTripActivities(range)])
+    withBranch(branch, () => Promise.all([listVehicleInspections(range), listTripActivities(range)]))
       .then(([veh, trips]) => { if (alive) setData({ veh, trips }); })
       .catch((e) => { if (alive) setError(errMsg(e)); });
     return () => { alive = false; };
-  }, [range]);
+  }, [range, branch]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };

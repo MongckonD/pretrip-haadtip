@@ -4,7 +4,8 @@
  * (expired → expiring soon → valid).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { licensePhotoUrl, listLicenses } from '../lib/api';
+import { licensePhotoUrl, listLicenses, withBranch } from '../lib/api';
+import { BranchFilterField } from '../components/BranchesPanel';
 import { statusText, thaiDate, type LicenseRow } from '../lib/license';
 import { errMsg } from '../lib/utils';
 import { useMaster } from '../components/MasterContext';
@@ -24,11 +25,13 @@ export function LicensesPage() {
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [q, setQ] = useState('');
+  // สาขา (admin กลาง; null = every branch)
+  const [branch, setBranch] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setError('');
-    try { setData(await listLicenses()); } catch (e) { setError(errMsg(e)); }
-  }, []);
+    try { setData(await withBranch(branch, () => listLicenses())); } catch (e) { setError(errMsg(e)); }
+  }, [branch]);
   useEffect(() => { load(); }, [load]);
 
   const rows = useMemo(() => {
@@ -75,6 +78,7 @@ export function LicensesPage() {
               : `${cards.find((c) => c.f === filter)?.label} (${rows.length})`}
           </h2>
           <div className="row">
+            <BranchFilterField inline value={branch} onChange={setBranch} />
             <input className="search" type="search" placeholder="ค้นหาชื่อ / รหัส / เลขที่" value={q}
               aria-label="ค้นหา" onChange={(e) => setQ(e.target.value)} />
             {filter !== 'all' && <button className="btn ghost sm" onClick={() => setFilter('all')}>แสดงทั้งหมด</button>}
