@@ -15,6 +15,7 @@
     "check:popups": "node tests/no-popups.mjs",
     "db:migrate:local": "wrangler d1 migrations apply pretrip-ppe-haadtip --local",
     "db:migrate:remote": "wrangler d1 migrations apply pretrip-ppe-haadtip --remote",
+    "db:seed:local": "wrangler d1 execute pretrip-ppe-haadtip --local --file tests/local-seed.sql",
     "cf-types": "wrangler types worker/worker-configuration.d.ts",
     "deploy": "npm run build && wrangler deploy"
   },

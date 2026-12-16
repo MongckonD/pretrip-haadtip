@@ -1,5 +1,6 @@
 /** API route handlers. Each returns a Response or throws HttpError. */
 import { type Actor, requireRole, requireStaff } from './auth';
+import { assertBranch, branchName, branchSql, inBranch, isCentral, targetBranch } from './branch';
 import { HttpError, bad, conflict, forbidden, json, notFound, readJson } from './http';
 import {
   PHOTO_KEY_RE, bool, employeeId, isDate, isMonth, monthBounds, obj, optEmployeeId,
@@ -63,8 +64,8 @@ export const parse = <T>(s: unknown, fallback: T): T => {
 
 export async function findVehicleByPlate(env: Env, p: string) {
   return env.DB.prepare(
-    `SELECT id, plate, active FROM vehicles WHERE plate_key = ${PLATE_KEY_SQL('?1')}`,
-  ).bind(p).first<{ id: string; plate: string; active: number }>();
+    `SELECT id, plate, active, branch_id FROM vehicles WHERE plate_key = ${PLATE_KEY_SQL('?1')}`,
+  ).bind(p).first<{ id: string; plate: string; active: number; branch_id: number | null }>();
 }
 
 /** Throws 400 listing any ids that are not in employees. */
@@ -107,14 +108,17 @@ export function dateFilter(url: URL): { sql: string; args: string[] } {
  * Me / master data
  * ===================================================================== */
 
-export async function getMaster({ env }: Ctx) {
-  const [emps, vehs, items, ppe, slots, roles] = await env.DB.batch([
-    env.DB.prepare(`SELECT id, name, coalesce(role, '') AS role, active, coalesce(emp_code, '') AS code, hidden FROM employees ORDER BY id`),
-    env.DB.prepare(`SELECT id, plate, type, active FROM vehicles ORDER BY plate`),
+export async function getMaster({ env, actor }: Ctx) {
+  // สาขา: employees and vehicles of the actor's branch only (admin กลาง: all); branches = the ones they may pick
+  const [emps, vehs, items, ppe, slots, roles, branches] = await env.DB.batch([
+    env.DB.prepare(`SELECT id, name, coalesce(role, '') AS role, active, coalesce(emp_code, '') AS code, hidden, branch_id
+                    FROM employees WHERE 1 = 1${branchSql(actor, 'branch_id')} ORDER BY id`),
+    env.DB.prepare(`SELECT id, plate, type, active, branch_id FROM vehicles WHERE 1 = 1${branchSql(actor, 'branch_id')} ORDER BY plate`),
     env.DB.prepare(`SELECT item_no, name, hint, active FROM check_items ORDER BY item_no`),
     env.DB.prepare(`SELECT code, name, sort_order, active FROM ppe_items ORDER BY sort_order, code`),
     env.DB.prepare(`SELECT code, name, sort_order FROM photo_slots WHERE active = 1 ORDER BY sort_order, code`),
     env.DB.prepare(`SELECT code FROM employee_roles ORDER BY sort_order, code`),
+    env.DB.prepare(`SELECT id, code, name, active FROM branches WHERE 1 = 1${branchSql(actor, 'id')} ORDER BY sort_order, id`),
   ]);
   type R = Record<string, unknown>;
   const b = (r: R, k: string) => ({ ...r, [k]: r[k] === 1 });
@@ -125,6 +129,9 @@ export async function getMaster({ env }: Ctx) {
     ppeItems: (ppe.results as R[]).map((r) => b(r, 'active')),
     photoSlots: slots.results,
     roles: (roles.results as { code: string }[]).map((r) => r.code),
+    branches: (branches.results as R[]).map((r) => b(r, 'active')),
+    // null = every branch (admin กลาง)
+    my_branch: isCentral(actor) ? null : actor.branch_id,
   });
 }
 
@@ -170,21 +177,29 @@ export async function putEmployee({ env, actor, req, params }: Ctx) {
   }
 
   const today = todayTH();
-  const existing = await env.DB.prepare(`SELECT active FROM employees WHERE id = ?1`).bind(id).first<{ active: number }>();
+  const existing = await env.DB.prepare(`SELECT active, branch_id FROM employees WHERE id = ?1`).bind(id).first<{ active: number; branch_id: number | null }>();
+  // สาขา: admin สาขา sees / adds only their branch's employees; moving to another branch = admin กลาง
+  if (existing) assertBranch(actor, existing.branch_id, 'ไม่พบพนักงานคนนี้');
+  const branch = await targetBranch(env.DB, actor, body.branch_id, existing?.branch_id ?? null);
   const stmt = existing
     ? env.DB.prepare(
         `UPDATE employees SET name = ?2, role = ?3, active = ?4,
            active_to = CASE WHEN ?4 = 1 THEN NULL
                             WHEN active = 1 THEN ?5
                             ELSE active_to END,
-           emp_code = CASE WHEN ?6 = 1 THEN nullif(?7, '') ELSE emp_code END
+           emp_code = CASE WHEN ?6 = 1 THEN nullif(?7, '') ELSE emp_code END,
+           branch_id = ?8
          WHERE id = ?1`,
-      ).bind(id, name, role, active ? 1 : 0, today, codeSent ? 1 : 0, code)
+      ).bind(id, name, role, active ? 1 : 0, today, codeSent ? 1 : 0, code, branch)
     : env.DB.prepare(
-        `INSERT INTO employees (id, name, role, active, active_from, active_to, emp_code) VALUES (?1, ?2, ?3, ?4, ?5, ?6, nullif(?7, ''))`,
-      ).bind(id, name, role, active ? 1 : 0, today, active ? null : today, code);
-  await env.DB.batch([stmt, audit(env, actor, existing ? 'update' : 'create', 'employees', id,
-    codeSent ? { name, role, active, code: code || null } : { name, role, active })]);
+        `INSERT INTO employees (id, name, role, active, active_from, active_to, emp_code, branch_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, nullif(?7, ''), ?8)`,
+      ).bind(id, name, role, active ? 1 : 0, today, active ? null : today, code, branch);
+  const moved = !!existing && existing.branch_id !== branch;
+  await env.DB.batch([stmt, audit(env, actor, existing ? 'update' : 'create', 'employees', id, {
+    ...(codeSent ? { name, role, active, code: code || null } : { name, role, active }),
+    branch_id: branch, ...(moved ? { from_branch_id: existing!.branch_id } : {}),
+  })]);
   return json({ ok: true });
 }
 
@@ -197,39 +212,52 @@ export async function putVehicle({ env, actor, req }: Ctx) {
   const active = body.active === undefined ? true : bool(body.active, 'สถานะใช้งาน');
   const today = todayTH();
   const same = await findVehicleByPlate(env, p);
+  // plates are unique across the company: a plate of another branch is named with its branch
+  const taken = async (v: { plate: string; branch_id: number | null }) =>
+    conflict(`ทะเบียน ${v.plate} มีอยู่แล้ว${inBranch(actor, v.branch_id) ? '' : ` (${await branchName(env.DB, v.branch_id)})`}`);
 
   if (id) {
-    const cur = await env.DB.prepare(`SELECT id, plate, active FROM vehicles WHERE id = ?1`).bind(id).first<{ id: string; plate: string; active: number }>();
+    const cur = await env.DB.prepare(`SELECT id, plate, active, branch_id FROM vehicles WHERE id = ?1`).bind(id)
+      .first<{ id: string; plate: string; active: number; branch_id: number | null }>();
     if (!cur) throw notFound('ไม่พบรถคันนี้');
-    if (same && same.id !== id) throw conflict(`ทะเบียน ${same.plate} มีอยู่แล้ว`);
-    // switching off: not while it still has stores to deliver
+    // สาขา: admin สาขา changes only their branch's vehicles; moving to another branch = admin กลาง
+    assertBranch(actor, cur.branch_id, 'ไม่พบรถคันนี้');
+    if (same && same.id !== id) throw await taken(same);
+    const branch = await targetBranch(env.DB, actor, body.branch_id, cur.branch_id);
     await env.DB.batch([
       env.DB.prepare(
         `UPDATE vehicles SET plate = ?2, type = ?3, active = ?4,
-           active_to = CASE WHEN ?4 = 1 THEN NULL WHEN active = 1 THEN ?5 ELSE active_to END
+           active_to = CASE WHEN ?4 = 1 THEN NULL WHEN active = 1 THEN ?5 ELSE active_to END,
+           branch_id = ?6
          WHERE id = ?1`,
-      ).bind(id, p, type, active ? 1 : 0, today),
-      audit(env, actor, 'update', 'vehicles', id, { plate: p, type, active }),
+      ).bind(id, p, type, active ? 1 : 0, today, branch),
+      audit(env, actor, 'update', 'vehicles', id, {
+        plate: p, type, active, branch_id: branch, ...(branch !== cur.branch_id ? { from_branch_id: cur.branch_id } : {}),
+      }),
     ]);
     return json({ id });
   }
 
   if (same) {
-    if (same.active === 1) throw conflict(`ทะเบียน ${same.plate} มีอยู่แล้ว`);
+    if (same.active === 1) throw await taken(same);
+    // a switched-off vehicle of another branch: only admin กลาง may bring it back (into the branch chosen)
+    if (!inBranch(actor, same.branch_id)) throw await taken(same);
+    const branch = await targetBranch(env.DB, actor, body.branch_id, same.branch_id);
     // a deleted (deactivated) vehicle comes back with its history intact
     await env.DB.batch([
-      env.DB.prepare(`UPDATE vehicles SET plate = ?2, type = ?3, active = 1, active_to = NULL WHERE id = ?1`)
-        .bind(same.id, p, type),
-      audit(env, actor, 'update', 'vehicles', same.id, { plate: p, type, reactivated: true }),
+      env.DB.prepare(`UPDATE vehicles SET plate = ?2, type = ?3, active = 1, active_to = NULL, branch_id = ?4 WHERE id = ?1`)
+        .bind(same.id, p, type, branch),
+      audit(env, actor, 'update', 'vehicles', same.id, { plate: p, type, reactivated: true, branch_id: branch }),
     ]);
     return json({ id: same.id });
   }
 
+  const branch = await targetBranch(env.DB, actor, body.branch_id, null);
   const newId = crypto.randomUUID();
   await env.DB.batch([
-    env.DB.prepare(`INSERT INTO vehicles (id, plate, type, active, active_from) VALUES (?1, ?2, ?3, ?4, ?5)`)
-      .bind(newId, p, type, active ? 1 : 0, today),
-    audit(env, actor, 'create', 'vehicles', newId, { plate: p, type }),
+    env.DB.prepare(`INSERT INTO vehicles (id, plate, type, active, active_from, branch_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`)
+      .bind(newId, p, type, active ? 1 : 0, today, branch),
+    audit(env, actor, 'create', 'vehicles', newId, { plate: p, type, branch_id: branch }),
   ]);
   return json({ id: newId }, 201);
 }
@@ -242,8 +270,10 @@ export async function putVehicle({ env, actor, req }: Ctx) {
 export async function deleteEmployee({ env, actor, params }: Ctx) {
   requireRole(actor, 'admin');
   const id = employeeId(decodeURIComponent(params[0]));
-  const e = await env.DB.prepare(`SELECT name, emp_code FROM employees WHERE id = ?1`).bind(id).first<{ name: string; emp_code: string | null }>();
+  const e = await env.DB.prepare(`SELECT name, emp_code, branch_id FROM employees WHERE id = ?1`).bind(id)
+    .first<{ name: string; emp_code: string | null; branch_id: number | null }>();
   if (!e) throw notFound('ไม่พบพนักงานคนนี้');
+  assertBranch(actor, e.branch_id, 'ไม่พบพนักงานคนนี้');
   const r = await env.DB.prepare(
     `SELECT EXISTS (SELECT 1 FROM users WHERE employee_id = ?1) AS account,
             EXISTS (SELECT 1 FROM vehicle_inspections WHERE dman_id = ?1 OR helper1_id = ?1 OR helper2_id = ?1)
@@ -264,8 +294,10 @@ export async function deleteEmployee({ env, actor, params }: Ctx) {
 export async function deleteVehicle({ env, actor, params }: Ctx) {
   requireRole(actor, 'admin');
   const id = decodeURIComponent(params[0]);
-  const v = await env.DB.prepare(`SELECT id, plate FROM vehicles WHERE id = ?1`).bind(id).first<{ id: string; plate: string }>();
+  const v = await env.DB.prepare(`SELECT id, plate, branch_id FROM vehicles WHERE id = ?1`).bind(id)
+    .first<{ id: string; plate: string; branch_id: number | null }>();
   if (!v) throw notFound('ไม่พบรถคันนี้');
+  assertBranch(actor, v.branch_id, 'ไม่พบรถคันนี้');
   const used = await env.DB.prepare(
     `SELECT EXISTS (SELECT 1 FROM vehicle_inspections WHERE vehicle_id = ?1)
          OR EXISTS (SELECT 1 FROM ppe_inspections WHERE vehicle_id = ?1)
@@ -336,7 +368,7 @@ const userNameSql = (col: string) =>
  * D1 rows read: the view re-scans each check's 23 results ~10 times (+ every check item / photo slot per row);
  * here the results and photos are read ONCE and the counts are made in the Worker (≈ 25 rows per check, ~90% less).
  */
-export async function listVehicleInspections({ env, url }: Ctx) {
+export async function listVehicleInspections({ env, url, actor }: Ctx) {
   const f = dateFilter(url);
   const mileage = env.FEATURE_RETURN_MILEAGE === '1';
   const ppeFirst = env.FEATURE_PPE_FIRST === '1';
@@ -344,7 +376,7 @@ export async function listVehicleInspections({ env, url }: Ctx) {
     `SELECT vi.id, vi.inspect_date, vi.month, vi.inspect_time, vi.vehicle_id, v.plate, v.type AS vehicle_type, vi.mileage,
             vi.dman_id, vi.helper1_id, vi.helper2_id, vi.declared_result, vi.note, vi.source,
             vi.approved_by, vi.approved_at, vi.created_by, vi.updated_by, vi.created_at, vi.updated_at,
-            vi.rejected_at, vi.rejected_by, vi.reject_reason,
+            vi.rejected_at, vi.rejected_by, vi.reject_reason, vi.branch_id,
             ${userNameSql('vi.created_by')} AS created_by_name, ${userNameSql('vi.updated_by')} AS updated_by_name
             ${ppeFirst ? `, (SELECT count(*) FROM ppe_inspections p WHERE p.inspect_date = vi.inspect_date
                 AND p.employee_id IN (vi.dman_id, vi.helper1_id, vi.helper2_id)) AS ppe_count` : ''}
@@ -356,7 +388,7 @@ export async function listVehicleInspections({ env, url }: Ctx) {
      JOIN employees d ON d.id = vi.dman_id
      ${mileage ? `LEFT JOIN trip_activities t ON t.activity_date = vi.inspect_date AND t.vehicle_id = vi.vehicle_id
      LEFT JOIN trip_return_mileages rm ON rm.trip_activity_id = t.id` : ''}
-     WHERE ${f.sql.replace(/inspect_date/g, 'vi.inspect_date')}
+     WHERE ${f.sql.replace(/inspect_date/g, 'vi.inspect_date')}${branchSql(actor, 'vi.branch_id')}
      ORDER BY vi.inspect_date, vi.inspect_time IS NULL, vi.inspect_time, v.plate`,
   ).bind(...f.args).all<Row>();
   if (!rows.length) return json([]);
@@ -411,7 +443,7 @@ export async function listVehicleInspections({ env, url }: Ctx) {
       result_mismatch: declared !== null && list.length > 0 && declared !== (fail > 0 ? 2 : 1) ? 1 : 0,
       photo_status: photoMissing === 0 ? 1 : photoCount > 0 ? 2 : 0,
     });
-    return { ...out, defects, rejected_at: r.rejected_at ?? null, rejected_by: r.rejected_by ?? null, reject_reason: r.reject_reason ?? '' };
+    return { ...out, defects, branch_id: r.branch_id ?? null, rejected_at: r.rejected_at ?? null, rejected_by: r.rejected_by ?? null, reject_reason: r.reject_reason ?? '' };
   }));
 }
 
@@ -466,6 +498,8 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
   // reference checks with clear messages (the DB enforces them again)
   const vehicle = await findVehicleByPlate(env, p);
   if (!vehicle) throw bad(`ยังไม่ได้ลงทะเบียนรถ ${p}`);
+  // สาขา: only a vehicle of your own branch (the database also refuses a crew of another branch)
+  if (!inBranch(actor, vehicle.branch_id)) throw bad(`รถ ${vehicle.plate} เป็นรถของ${await branchName(env.DB, vehicle.branch_id)}`);
   await assertEmployeesExist(env, crew);
   const [items, slots] = await env.DB.batch([
     env.DB.prepare(`SELECT item_no, active FROM check_items`),
@@ -566,8 +600,8 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
     ).bind(id, date, vehicle.id),
     env.DB.prepare(
       `INSERT INTO vehicle_inspections
-         (id, inspect_date, inspect_time, vehicle_id, mileage, dman_id, helper1_id, helper2_id, note, created_by, updated_by)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?10)
+         (id, inspect_date, inspect_time, vehicle_id, mileage, dman_id, helper1_id, helper2_id, note, created_by, updated_by, branch_id)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?10, (SELECT branch_id FROM vehicles WHERE id = ?4))
        ON CONFLICT (id) DO UPDATE SET
          inspect_date = excluded.inspect_date, inspect_time = excluded.inspect_time,
          vehicle_id = excluded.vehicle_id, mileage = excluded.mileage, dman_id = excluded.dman_id,
@@ -628,9 +662,10 @@ export async function deleteVehicleInspection({ env, actor, params, exec }: Ctx)
   requireStaff(actor);
   const id = decodeURIComponent(params[0]);
   const cur = await env.DB.prepare(
-    `SELECT v.id, v.inspect_date, v.approved_at, vh.plate FROM vehicle_inspections v JOIN vehicles vh ON vh.id = v.vehicle_id WHERE v.id = ?1`,
-  ).bind(id).first<{ id: string; inspect_date: string; approved_at: string | null; plate: string }>();
+    `SELECT v.id, v.inspect_date, v.approved_at, v.branch_id, vh.plate FROM vehicle_inspections v JOIN vehicles vh ON vh.id = v.vehicle_id WHERE v.id = ?1`,
+  ).bind(id).first<{ id: string; inspect_date: string; approved_at: string | null; branch_id: number | null; plate: string }>();
   if (!cur) throw notFound('ไม่พบบันทึกนี้');
+  assertBranch(actor, cur.branch_id, 'ไม่พบบันทึกนี้');
   if (cur.approved_at) throw conflict('รายการนี้หัวหน้าอนุมัติแล้ว ลบไม่ได้');
   const { results } = await env.DB.prepare(INSPECTION_PHOTO_KEYS_SQL).bind(id).all<{ k: string }>();
   await env.DB.batch([
@@ -663,7 +698,7 @@ function ppeOut(r: Row) {
  * PPE sheets for a day / month / range.
  * Results are read once and counted in the Worker (the view re-scans them 5× per sheet) — ~80% fewer D1 rows read.
  */
-export async function listPpeInspections({ env, url }: Ctx) {
+export async function listPpeInspections({ env, url, actor }: Ctx) {
   const f = dateFilter(url);
   const { results: rows } = await env.DB.prepare(
     `SELECT pi.id, pi.inspect_date, pi.month, pi.employee_id, pi.inspector_id, coalesce(v.plate, '') AS plate,
@@ -674,7 +709,7 @@ export async function listPpeInspections({ env, url }: Ctx) {
      JOIN employees e     ON e.id = pi.employee_id
      JOIN employees i     ON i.id = pi.inspector_id
      LEFT JOIN vehicles v ON v.id = pi.vehicle_id
-     WHERE ${f.sql.replace(/inspect_date/g, 'pi.inspect_date')}
+     WHERE ${f.sql.replace(/inspect_date/g, 'pi.inspect_date')}${branchSql(actor, 'pi.branch_id')}
      ORDER BY pi.inspect_date, pi.employee_id`,
   ).bind(...f.args).all<Row>();
   if (!rows.length) return json([]);
@@ -711,11 +746,18 @@ export async function listPpeInspections({ env, url }: Ctx) {
 }
 
 /** who a vehicle check belongs to: the account that saved it and the crew on it */
-export interface CheckOwner { created_by: string | null; dman_id: string; helper1_id: string | null; helper2_id: string | null }
+export interface CheckOwner {
+  created_by: string | null; dman_id: string; helper1_id: string | null; helper2_id: string | null;
+  /** สาขา of the record: when selected, an admin outside it gets "not found" */
+  branch_id?: number | null;
+}
 
 /** Staff work only on their own team's check: one they saved, or one where they are the D-Man or a helper. */
 export function assertMyCheck(actor: Actor, c: CheckOwner, plateText: string) {
-  if (actor.role === 'admin') return;
+  if (actor.role === 'admin') {
+    if (c.branch_id !== undefined) assertBranch(actor, c.branch_id, 'ไม่พบบันทึกนี้');
+    return;
+  }
   if (c.created_by === actor.id) return;
   if (actor.employee_id && [c.dman_id, c.helper1_id, c.helper2_id].includes(actor.employee_id)) return;
   throw forbidden(`รถ ${plateText} วันนี้ไม่ได้อยู่ในทีมของคุณ`);
@@ -795,10 +837,10 @@ export async function savePpeInspections({ env, actor, req }: Ctx) {
     ).bind(date, vehicleId, newPhoto, actor.id)] : []),
     env.DB.prepare(
       `INSERT INTO ppe_inspections
-         (id, inspect_date, employee_id, inspector_id, vehicle_id, vehicle_inspection_id, created_by, updated_by)
+         (id, inspect_date, employee_id, inspector_id, vehicle_id, vehicle_inspection_id, created_by, updated_by, branch_id)
        SELECT lower(hex(randomblob(16))), ?1, j.key, ?2, ?3,
               (SELECT v.id FROM vehicle_inspections v WHERE v.inspect_date = ?1 AND v.vehicle_id = ?3),
-              ?4, ?4
+              ?4, ?4, (SELECT e.branch_id FROM employees e WHERE e.id = j.key)
        FROM json_each(?5) j WHERE true
        ON CONFLICT (inspect_date, employee_id) DO UPDATE SET
          inspector_id = excluded.inspector_id, vehicle_id = excluded.vehicle_id,
@@ -826,9 +868,10 @@ export async function savePpeInspections({ env, actor, req }: Ctx) {
 export async function deletePpeInspection({ env, actor, params }: Ctx) {
   requireStaff(actor);
   const id = decodeURIComponent(params[0]);
-  const cur = await env.DB.prepare(`SELECT id, inspect_date, employee_id, approved_at FROM ppe_inspections WHERE id = ?1`)
-    .bind(id).first<{ id: string; inspect_date: string; employee_id: string; approved_at: string | null }>();
+  const cur = await env.DB.prepare(`SELECT id, inspect_date, employee_id, approved_at, branch_id FROM ppe_inspections WHERE id = ?1`)
+    .bind(id).first<{ id: string; inspect_date: string; employee_id: string; approved_at: string | null; branch_id: number | null }>();
   if (!cur) throw notFound('ไม่พบบันทึกนี้');
+  assertBranch(actor, cur.branch_id, 'ไม่พบบันทึกนี้');
   if (cur.approved_at) throw conflict('รายการนี้หัวหน้าอนุมัติแล้ว ลบไม่ได้');
   await env.DB.batch([
     audit(env, actor, 'delete', 'ppe_inspections', id, { date: cur.inspect_date, employee: cur.employee_id }),
@@ -845,8 +888,10 @@ export async function deletePpeInspection({ env, actor, params }: Ctx) {
 export async function approveVehicle({ env, actor, params }: Ctx) {
   requireRole(actor, 'admin');
   const id = decodeURIComponent(params[0]);
-  const cur = await env.DB.prepare(`SELECT approved_at FROM vehicle_inspections WHERE id = ?1`).bind(id).first<{ approved_at: string | null }>();
+  const cur = await env.DB.prepare(`SELECT approved_at, branch_id FROM vehicle_inspections WHERE id = ?1`).bind(id)
+    .first<{ approved_at: string | null; branch_id: number | null }>();
   if (!cur) throw notFound('ไม่พบบันทึกนี้');
+  assertBranch(actor, cur.branch_id, 'ไม่พบบันทึกนี้');
   if (cur.approved_at) return json({ ok: true, approved: true }); // already approved
   // switch FEATURE_PPE_FIRST: a vehicle check is approved only once the whole crew's PPE is saved that day
   if (env.FEATURE_PPE_FIRST === '1') {
@@ -877,8 +922,10 @@ export async function rejectVehicle({ env, actor, params, req }: Ctx) {
   const b = await readJson(req);
   const reason = str(b.reason, 'เหตุผลที่ไม่อนุมัติ', 500);
   if (!reason) throw bad('ระบุเหตุผลที่ไม่อนุมัติ');
-  const cur = await env.DB.prepare(`SELECT approved_at FROM vehicle_inspections WHERE id = ?1`).bind(id).first<{ approved_at: string | null }>();
+  const cur = await env.DB.prepare(`SELECT approved_at, branch_id FROM vehicle_inspections WHERE id = ?1`).bind(id)
+    .first<{ approved_at: string | null; branch_id: number | null }>();
   if (!cur) throw notFound('ไม่พบบันทึกนี้');
+  assertBranch(actor, cur.branch_id, 'ไม่พบบันทึกนี้');
   if (cur.approved_at) throw conflict('อนุมัติแล้ว เปลี่ยนเป็นไม่อนุมัติไม่ได้');
   await env.DB.batch([
     env.DB.prepare(
@@ -893,8 +940,10 @@ export async function rejectVehicle({ env, actor, params, req }: Ctx) {
 export async function unrejectVehicle({ env, actor, params }: Ctx) {
   requireRole(actor, 'admin');
   const id = decodeURIComponent(params[0]);
-  const cur = await env.DB.prepare(`SELECT rejected_at FROM vehicle_inspections WHERE id = ?1`).bind(id).first<{ rejected_at: string | null }>();
+  const cur = await env.DB.prepare(`SELECT rejected_at, branch_id FROM vehicle_inspections WHERE id = ?1`).bind(id)
+    .first<{ rejected_at: string | null; branch_id: number | null }>();
   if (!cur) throw notFound('ไม่พบบันทึกนี้');
+  assertBranch(actor, cur.branch_id, 'ไม่พบบันทึกนี้');
   if (!cur.rejected_at) return json({ ok: true, rejected: false });
   await env.DB.batch([
     env.DB.prepare(`UPDATE vehicle_inspections SET rejected_at = NULL, rejected_by = NULL, reject_reason = '' WHERE id = ?1`)

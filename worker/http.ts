@@ -63,6 +63,10 @@ export function mapDbError(e: unknown): HttpError | null {
   if (msg.includes('UNIQUE constraint failed: users.employee_id')) return conflict('พนักงานคนนี้ผูกกับบัญชีอื่นอยู่แล้ว');
   if (msg.includes('UNIQUE constraint failed: users.id')) return conflict('มีชื่อผู้ใช้นี้อยู่แล้ว');
   if (msg.includes('UNIQUE constraint failed: driver_licenses.license_no')) return conflict('เลขที่ใบขับขี่นี้ถูกใช้กับบัญชีอื่นแล้ว');
+  if (msg.includes('BRANCH_MISMATCH:')) return conflict('พนักงานกับรถอยู่คนละสาขา · ทีมต้องเป็นสาขาเดียวกับรถ');
+  if (msg.includes('BRANCH_FIXED:')) return conflict('ข้อมูลที่บันทึกแล้วเปลี่ยนสาขาไม่ได้');
+  if (msg.includes('UNIQUE constraint failed: branches.code')) return conflict('รหัสสาขานี้ใช้กับสาขาอื่นแล้ว');
+  if (msg.includes('UNIQUE constraint failed: branches.name')) return conflict('ชื่อสาขานี้มีอยู่แล้ว');
   if (msg.includes('MILEAGE_REQUIRED:')) return bad('กรอกเลขไมล์ก่อนส่ง');
   if (msg.includes('ONE_VEHICLE_A_DAY:')) return conflict('วันนี้คุณตรวจรถคันอื่นไปแล้ว · ตรวจรถได้วันละ 1 คัน');
   if (msg.includes('FOREIGN KEY constraint failed')) return conflict('ข้อมูลอ้างอิงไม่ถูกต้อง หรือมีประวัติการใช้งานอยู่');

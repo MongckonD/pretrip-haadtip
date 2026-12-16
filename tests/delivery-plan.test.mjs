@@ -175,6 +175,8 @@ function cleanup() {
   }
   // the test vehicles' work records, then the test rows themselves
   sql(`DELETE FROM trip_activities WHERE vehicle_id IN (SELECT id FROM vehicles WHERE plate LIKE 'ZT-%');
+       DELETE FROM ppe_inspections WHERE employee_id LIKE 'ZT-%';
+       DELETE FROM store_photos WHERE vehicle_id IN (SELECT id FROM vehicles WHERE plate LIKE 'ZT-%');
        ${ids ? `DELETE FROM vehicle_inspections WHERE id IN (${ids});` : ''}
        -- the fixed test ids, from any day (a run left on another day would block today's insert)
        DELETE FROM vehicle_inspections WHERE id = 'zt-other-team';
@@ -187,6 +189,7 @@ function cleanup() {
        DELETE FROM users WHERE id = 'zt-admin1';
        DELETE FROM users WHERE employee_id LIKE 'ZT-%';
        DELETE FROM employees WHERE id LIKE 'ZT-%';
+       DELETE FROM branches WHERE code LIKE 'ZT%';
        DELETE FROM sessions WHERE user_agent = ${q(UA)};`);
 }
 
@@ -1002,6 +1005,183 @@ async function vehicleTests(admin) {
   check('a vehicle with history = switched off, history kept', r.st === 200 && r.j?.deactivated === true, r);
 }
 
+/**
+ * สาขา (migration 0041): admin สาขา and staff see / change only their branch; admin กลาง sees all;
+ * the database keeps a team in one branch and history in the branch where it happened.
+ * Branch 1 = หาดใหญ่, 2 = พุนพิน (seeded by the migration).
+ */
+async function branchTests(central) {
+  section('branches (สาขา): who sees what, one branch per team, history stays');
+  sql(`INSERT INTO employees (id, name, role, active, branch_id) VALUES
+         ('ZT-B1A', 'ZT สาขา1 แอดมิน', 'D-Man', 1, 1), ('ZT-B1B', 'ZT สาขา1 พนักงาน', 'D-Man', 1, 1),
+         ('ZT-B2A', 'ZT สาขา2 พนักงาน', 'D-Man', 1, 2), ('ZT-B0', 'ZT ไม่มีสาขา', 'D-Man', 1, NULL);
+       INSERT INTO vehicles (id, plate, type, active, branch_id) VALUES
+         ('zt-veh-b1', 'ZT-B1', 'ทดสอบ', 1, 1), ('zt-veh-b2', 'ZT-B2', 'ทดสอบ', 1, 2), ('zt-veh-b3', 'ZT-B3', 'ทดสอบ', 1, NULL);
+       INSERT INTO users (id, display_name, role, employee_id, active, password_hash, branch_id) VALUES
+         ('zt-badm1', 'ZT admin สาขา1', 'admin', 'ZT-B1A', 1, 'pbkdf2-sha256$1$x$x', 1),
+         ('zt-bstaff1', 'ZT staff สาขา1', 'user', 'ZT-B1B', 1, 'pbkdf2-sha256$1$x$x', NULL),
+         ('zt-bstaff2', 'ZT staff สาขา2', 'user', 'ZT-B2A', 1, 'pbkdf2-sha256$1$x$x', NULL);
+       INSERT INTO user_consents (user_id, version) VALUES ('zt-bstaff1', '2026-11-17'), ('zt-bstaff2', '2026-11-17');`);
+  const badm = api(newSession('zt-badm1'));
+  const s1 = api(newSession('zt-bstaff1'));
+  const s2 = api(newSession('zt-bstaff2'));
+
+  // ---- database rules
+  let e = dbErr(`INSERT INTO vehicle_inspections (id, inspect_date, vehicle_id, mileage, dman_id) VALUES ('zt-b-x', ${q(PAST)}, 'zt-veh-b1', 1, 'ZT-B2A')`);
+  check('db: a crew member of another branch is refused (BRANCH_MISMATCH)', e.includes('BRANCH_MISMATCH'), e);
+  e = dbErr(`INSERT INTO vehicle_inspections (id, inspect_date, vehicle_id, mileage, dman_id) VALUES ('zt-b-x', ${q(PAST)}, 'zt-veh-b1', 1, 'ZT-B0')`);
+  check('db: a crew member with no branch on a branch vehicle is refused too', e.includes('BRANCH_MISMATCH'), e);
+  sql(`INSERT INTO vehicle_inspections (id, inspect_date, inspect_time, vehicle_id, mileage, dman_id) VALUES ('zt-b-c1', ${q(TODAY)}, '08:00', 'zt-veh-b1', 1, 'ZT-B1B');
+       INSERT INTO vehicle_inspections (id, inspect_date, inspect_time, vehicle_id, mileage, dman_id) VALUES ('zt-b-c2', ${q(TODAY)}, '08:00', 'zt-veh-b2', 1, 'ZT-B2A');`);
+  created.checks.push('zt-b-c1', 'zt-b-c2');
+  let row = sql(`SELECT (SELECT branch_id FROM vehicle_inspections WHERE id = 'zt-b-c1') a, (SELECT branch_id FROM vehicle_inspections WHERE id = 'zt-b-c2') b`)[0];
+  check('db: a check saved without a branch takes the vehicle\'s (safety net)', row.a === 1 && row.b === 2, row);
+  e = dbErr(`UPDATE vehicle_inspections SET branch_id = 2 WHERE id = 'zt-b-c1'`);
+  check('db: a saved check keeps its branch (BRANCH_FIXED)', e.includes('BRANCH_FIXED'), e);
+  e = dbErr(`INSERT INTO ppe_inspections (inspect_date, employee_id, inspector_id, vehicle_id) VALUES (${q(PAST)}, 'ZT-B2A', 'ZT-B2A', 'zt-veh-b1')`);
+  check('db: PPE of another branch\'s vehicle is refused', e.includes('BRANCH_MISMATCH'), e);
+  e = dbErr(`INSERT INTO trip_activities (activity_date, vehicle_id, dman_id, work_started_at) VALUES (${q(PAST)}, 'zt-veh-b2', 'ZT-B1B', ${q(new Date().toISOString())})`);
+  check('db: a work day with a D-Man of another branch is refused', e.includes('BRANCH_MISMATCH'), e);
+  // first branch: rows saved with no branch follow the vehicle once; a later move leaves them
+  sql(`INSERT INTO vehicle_inspections (id, inspect_date, inspect_time, vehicle_id, mileage, dman_id) VALUES ('zt-b-c3', ${q(PAST)}, '08:00', 'zt-veh-b3', 1, 'ZT-B0')`);
+  created.checks.push('zt-b-c3');
+  const before = sql(`SELECT branch_id, updated_at FROM vehicle_inspections WHERE id = 'zt-b-c3'`)[0];
+  sql(`UPDATE vehicles SET branch_id = 3 WHERE id = 'zt-veh-b3'`);
+  const after = sql(`SELECT branch_id, updated_at FROM vehicle_inspections WHERE id = 'zt-b-c3'`)[0];
+  check('db: first branch of a vehicle takes its unassigned history along (updated_at untouched)',
+    before.branch_id === null && after.branch_id === 3 && after.updated_at === before.updated_at, { before, after });
+  sql(`UPDATE vehicles SET branch_id = 4 WHERE id = 'zt-veh-b3'`);
+  row = sql(`SELECT branch_id FROM vehicle_inspections WHERE id = 'zt-b-c3'`)[0];
+  check('db: moving the vehicle later leaves its history in the old branch', row.branch_id === 3, row);
+
+  // ---- lists
+  let r = await badm('GET', '/api/master');
+  const empIds = (r.j?.employees ?? []).map((x) => x.id);
+  const plates = (r.j?.vehicles ?? []).map((x) => x.plate);
+  check('admin สาขา: master has only their branch (employees, vehicles, branch list)',
+    r.st === 200 && empIds.includes('ZT-B1B') && !empIds.includes('ZT-B2A') && !empIds.includes('EMP01')
+    && plates.includes('ZT-B1') && !plates.includes('ZT-B2') && !plates.includes('70 1234')
+    && r.j.branches.length === 1 && r.j.branches[0].id === 1 && r.j.my_branch === 1, { st: r.st, empIds, plates, b: r.j?.branches });
+  r = await central('GET', '/api/master');
+  check('admin กลาง: master has every branch', r.st === 200 && r.j.branches.length >= 19 && r.j.my_branch === null
+    && ['ZT-B1', 'ZT-B2', '70 1234'].every((p) => r.j.vehicles.some((v) => v.plate === p)), { st: r.st, n: r.j?.branches?.length });
+  r = await s2('GET', '/api/master');
+  check('staff: master has only their branch', r.st === 200 && r.j.vehicles.every((v) => v.branch_id === 2) && r.j.vehicles.some((v) => v.plate === 'ZT-B2'),
+    r.j?.vehicles?.map((v) => v.plate));
+
+  r = await badm('GET', `/api/vehicle-inspections?date=${TODAY}`);
+  let ids = (r.j ?? []).map((x) => x.id);
+  check('admin สาขา: vehicle checks of their branch only', r.st === 200 && ids.includes('zt-b-c1') && !ids.includes('zt-b-c2') && !ids.includes('zt-other-team'), ids);
+  r = await central('GET', `/api/vehicle-inspections?date=${TODAY}`);
+  ids = (r.j ?? []).map((x) => x.id);
+  check('admin กลาง: vehicle checks of every branch', ids.includes('zt-b-c1') && ids.includes('zt-b-c2') && ids.includes('zt-other-team'), ids);
+  r = await s2('GET', `/api/vehicle-inspections?date=${TODAY}`);
+  ids = (r.j ?? []).map((x) => x.id);
+  check('staff: vehicle checks of their branch only', r.st === 200 && ids.includes('zt-b-c2') && !ids.includes('zt-b-c1'), ids);
+  r = await api(newSession('staff1'))('GET', `/api/vehicle-inspections?date=${TODAY}`);
+  ids = (r.j ?? []).map((x) => x.id);
+  check('staff with no branch yet: only checks with no branch (as before)', r.st === 200 && !ids.includes('zt-b-c1') && !ids.includes('zt-b-c2') && ids.includes('zt-other-team'), ids);
+
+  sql(`INSERT INTO ppe_inspections (id, inspect_date, employee_id, inspector_id, vehicle_id, branch_id) VALUES ('zt-b-p2', ${q(TODAY)}, 'ZT-B2A', 'ZT-B2A', 'zt-veh-b2', 2);
+       INSERT INTO trip_activities (id, activity_date, vehicle_id, dman_id, work_started_at, branch_id) VALUES ('zt-b-t2', ${q(TODAY)}, 'zt-veh-b2', 'ZT-B2A', ${q(new Date().toISOString())}, 2);`);
+  r = await badm('GET', `/api/ppe-inspections?date=${TODAY}`);
+  const ppeA = (r.j ?? []).map((x) => x.id);
+  r = await s2('GET', `/api/ppe-inspections?date=${TODAY}`);
+  check('PPE list: other branch hidden from admin สาขา, shown to its own staff', !ppeA.includes('zt-b-p2') && (r.j ?? []).some((x) => x.id === 'zt-b-p2'), ppeA);
+  r = await badm('GET', `/api/trip-activities?date=${TODAY}`);
+  const tripA = (r.j ?? []).map((x) => x.id);
+  r = await central('GET', `/api/trip-activities?date=${TODAY}`);
+  check('work-day list: other branch hidden from admin สาขา, shown to admin กลาง', r.st === 200 && !tripA.includes('zt-b-t2') && r.j.some((x) => x.id === 'zt-b-t2'), tripA);
+  r = await badm('GET', `/api/admin/store-log?from=${TODAY}&to=${TODAY}`);
+  check('store log: admin สาขา gets no other branch\'s day', r.st === 200 && !(r.j?.days ?? []).some((d) => d.plate === 'ZT-B2'), r.j?.days?.map((d) => d.plate));
+
+  // ---- single records of another branch = not found
+  r = await badm('POST', '/api/vehicle-inspections/zt-b-c2/rejection', { reason: 'ทดสอบ' });
+  check('admin สาขา cannot reject another branch\'s check (404)', r.st === 404, r);
+  r = await badm('POST', '/api/vehicle-inspections/zt-b-c2/approval');
+  check('admin สาขา cannot approve another branch\'s check (404)', r.st === 404, r);
+  r = await badm('POST', '/api/vehicle-inspections/zt-b-c1/rejection', { reason: 'ทดสอบ' });
+  const r2 = await badm('DELETE', '/api/vehicle-inspections/zt-b-c1/rejection');
+  check('… but can reject / undo their own branch\'s check', r.st === 200 && r2.st === 200, { r, r2 });
+  r = await badm('POST', '/api/admin/trip-activities/zt-b-t2/end');
+  check('admin สาขา cannot end another branch\'s work day (404)', SWITCHES_OFF || r.st === 404, r);
+  r = await s1('DELETE', '/api/ppe-inspections/zt-b-p2');
+  check('staff cannot delete another branch\'s PPE (404)', r.st === 404, r);
+  r = await s1('DELETE', '/api/vehicle-inspections/zt-b-c2');
+  check('staff cannot delete another branch\'s check (404)', r.st === 404, r);
+
+  // ---- staff save
+  r = await s2('POST', '/api/vehicle-inspections', { dman: 'ZT-B2A', h1: '', h2: '', plate: 'ZT-B1', mileage: '5000', note: '', results: allPass(), photos: {}, defects: {} });
+  check('staff cannot check a vehicle of another branch (names its branch)', r.st === 400 && /สาขาหาดใหญ่/.test(r.j?.error), r);
+
+  // ---- settings: vehicles / employees
+  r = await badm('PUT', '/api/vehicles', { plate: 'ZT-B1N', type: 'ทดสอบ' });
+  row = sql(`SELECT branch_id FROM vehicles WHERE plate = 'ZT-B1N'`)[0];
+  check('admin สาขา: a new vehicle lands in their branch', r.st === 201 && row?.branch_id === 1, { r, row });
+  r = await badm('PUT', '/api/vehicles', { plate: 'ZT-B1M', type: 'ทดสอบ', branch_id: 2 });
+  check('admin สาขา cannot put a vehicle in another branch (403)', r.st === 403, r);
+  r = await badm('PUT', '/api/vehicles', { id: 'zt-veh-b2', plate: 'ZT-B2', type: 'แก้' });
+  check('admin สาขา cannot edit another branch\'s vehicle (404)', r.st === 404, r);
+  r = await badm('PUT', '/api/vehicles', { plate: 'ZT-B2', type: 'ทดสอบ' });
+  check('a plate of another branch is refused, naming that branch', r.st === 409 && /สาขาพุนพิน/.test(r.j?.error), r);
+  r = await badm('DELETE', '/api/vehicles/zt-veh-b2');
+  check('admin สาขา cannot delete another branch\'s vehicle (404)', r.st === 404, r);
+  r = await badm('PUT', '/api/employees/ZT-B2A', { name: 'แก้', role: 'D-Man' });
+  check('admin สาขา cannot edit another branch\'s employee (404)', r.st === 404, r);
+  r = await badm('PUT', '/api/employees/ZT-B1C', { name: 'ZT ใหม่สาขา1', role: 'Helper' });
+  row = sql(`SELECT branch_id FROM employees WHERE id = 'ZT-B1C'`)[0];
+  check('admin สาขา: a new employee lands in their branch', r.st === 200 && row?.branch_id === 1, { r, row });
+  r = await central('PUT', '/api/employees/ZT-B0', { name: 'ZT ไม่มีสาขา', role: 'D-Man', branch_id: 2 });
+  row = sql(`SELECT branch_id FROM employees WHERE id = 'ZT-B0'`)[0];
+  check('admin กลาง moves an employee to a branch', r.st === 200 && row?.branch_id === 2, { r, row });
+  r = await central('PUT', '/api/vehicles', { id: 'zt-veh-b1', plate: 'ZT-B1', type: 'ทดสอบ', branch_id: 999 });
+  check('admin กลาง: an unknown branch is refused', r.st === 400, r);
+
+  // ---- accounts
+  r = await badm('GET', '/api/users');
+  const uids = (r.j ?? []).map((x) => x.id);
+  check('admin สาขา: account list of their branch only', r.st === 200 && uids.includes('zt-bstaff1') && uids.includes('zt-badm1')
+    && !uids.includes('zt-bstaff2') && !uids.includes('super1') && !uids.includes('staff1'), uids);
+  r = await badm('PUT', '/api/users/zt-bstaff2', { display_name: 'แก้' });
+  check('admin สาขา cannot change another branch\'s account (404)', r.st === 404, r);
+  r = await badm('POST', '/api/users/super1/reset-password', { password: '123456' });
+  check('admin สาขา cannot reset an admin กลาง password (404)', r.st === 404, r);
+  r = await badm('PUT', '/api/users/zt-bstaff1', { role: 'admin', branch_id: 2 });
+  check('admin สาขา cannot make an admin of another branch (403)', r.st === 403, r);
+  r = await badm('PUT', '/api/users/zt-badm1', { branch_id: null });
+  row = sql(`SELECT branch_id FROM users WHERE id = 'zt-badm1'`)[0];
+  check('admin สาขา cannot make themselves admin กลาง (403, still their branch)', r.st === 403 && row.branch_id === 1, { r, row });
+  r = await central('PUT', '/api/users/zt-bstaff1', { role: 'admin' });
+  row = sql(`SELECT role, branch_id FROM users WHERE id = 'zt-bstaff1'`)[0];
+  check('staff made admin by admin กลาง manages their employee\'s branch', r.st === 200 && row.role === 'admin' && row.branch_id === 1, { r, row });
+  r = await central('PUT', '/api/users/zt-bstaff1', { role: 'user' });
+  row = sql(`SELECT role, branch_id FROM users WHERE id = 'zt-bstaff1'`)[0];
+  check('… and back to staff: no admin branch left', r.st === 200 && row.role === 'user' && row.branch_id === null, { r, row });
+  r = await central('PUT', '/api/users/super1', { branch_id: 1 });
+  check('the last admin กลาง cannot tie themselves to a branch', r.st === 400, r);
+
+  // ---- import
+  r = await badm('POST', '/api/import/vehicles', { rows: [{ line: 2, plate: 'ZT-B2', type: 'x' }, { line: 3, plate: 'ZT-B1', type: 'แก้' }], commit: false });
+  check('import (admin สาขา): another branch\'s plate is an error, their own is fine',
+    r.st === 200 && r.j.rows[0].errors.some((x) => /สาขาอื่น/.test(x)) && !r.j.rows[1].errors.length, r.j?.rows);
+  r = await badm('POST', '/api/import/employees', { rows: [{ line: 2, code: 'ZTB2X', name: 'x' }], commit: false });
+  check('import (admin สาขา) lands in their branch', r.st === 200 && r.j.branch_id === 1, r.j);
+
+  // ---- branch list
+  r = await badm('GET', '/api/branches');
+  check('admin สาขา: branch list = their own branch', r.st === 200 && r.j.length === 1 && r.j[0].name === 'หาดใหญ่', r.j);
+  r = await badm('POST', '/api/branches', { code: 'ZT1', name: 'ZT สาขาทดสอบ' });
+  check('admin สาขา cannot add a branch (403)', r.st === 403, r);
+  r = await central('POST', '/api/branches', { code: 'zt1', name: 'ZT สาขาทดสอบ' });
+  const newId = r.j?.id;
+  check('admin กลาง adds a branch (code upper-cased)', r.st === 201 && sql(`SELECT code FROM branches WHERE id = ${Number(newId)}`)[0]?.code === 'ZT1', r);
+  r = await central('PUT', `/api/branches/${newId}`, { code: 'ZT2' });
+  const r3 = await central('PUT', `/api/branches/${newId}`, { name: 'หาดใหญ่' });
+  check('admin กลาง changes a branch number; a name already used is refused', r.st === 200 && r3.st === 409, { r, r3 });
+  r = await s2('GET', '/api/branches');
+  check('staff cannot read the branch list API (403)', r.st === 403, r);
+}
+
 async function main() {
   if (await portInUse(PORT)) throw new Error(`port ${PORT} is in use — stop the other wrangler dev first`);
   console.log('applying local migrations…');
@@ -1045,6 +1225,7 @@ async function main() {
   await staffModeTests();
   await firstPasswordTests(admin);
   await vehicleTests(admin);
+  await branchTests(admin);
 }
 
 let crashed = null;

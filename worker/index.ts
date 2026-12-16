@@ -15,6 +15,7 @@ import * as trip from './trip-routes';
 import * as imp from './import-routes';
 import * as sp from './store-photo-routes';
 import * as money from './money-routes';
+import * as br from './branch-routes';
 import { linePushSummary, linePushWork, lineWebhook } from './line-bot';
 
 /**
@@ -81,6 +82,10 @@ const ROUTES: Route[] = [
   { m: 'GET', re: /^\/api\/admin\/store-log$/, h: sp.adminStoreLog },
 
   { m: 'GET', re: /^\/api\/master$/, h: r.getMaster },
+  // สาขา (migration 0041): list (admin) · add / change (admin กลาง)
+  { m: 'GET', re: /^\/api\/branches$/, h: br.listBranches },
+  { m: 'POST', re: /^\/api\/branches$/, h: br.createBranch },
+  { m: 'PUT', re: /^\/api\/branches\/(\d{1,6})$/, h: br.updateBranch },
   { m: 'PUT', re: /^\/api\/employees\/([^/]+)$/, h: r.putEmployee },
   { m: 'PUT', re: /^\/api\/vehicles$/, h: r.putVehicle },
   { m: 'DELETE', re: /^\/api\/vehicles\/([^/]+)$/, h: r.deleteVehicle },
@@ -253,7 +258,8 @@ async function handleApi(req: Request, env: Env, exec: ExecutionContext): Promis
   if ('pub' in route) return route.pub(req, env, exec);
 
   let actor = await authenticate(req, env, exec);
-  if (staffModeOk(env, actor) && req.headers.get('x-pretrip-mode') === 'staff') actor = { ...actor, role: 'user' };
+  // โหมดพนักงาน: works as staff, in their employee's branch
+  if (staffModeOk(env, actor) && req.headers.get('x-pretrip-mode') === 'staff') actor = { ...actor, role: 'user', branch_id: actor.employee_branch_id };
   if (actor.must_change_password && !route.duringPasswordChange) {
     return errorResponse(403, 'กรุณาเปลี่ยนรหัสผ่านชั่วคราวก่อนใช้งาน');
   }

@@ -3,6 +3,7 @@ import {
   CONSENT_VERSION, IDLE_MINUTES, IP_WINDOW_MINUTES, LOCK_MINUTES, MAX_FAILED, authenticate, clearCookie, createSession, isRole,
   readCookie, requireRole, sessionCookie, throttleLogin, type Actor, type Role,
 } from './auth';
+import { assertBranch, branchSql, isCentral, targetBranch } from './branch';
 import { HttpError, bad, conflict, json, notFound, readJson } from './http';
 import { DEFAULT_PASSWORD, burnPasswordCheck, firstPasswordProblem, hashPassword, mustChangeFirst, passwordProblem, sha256Hex, verifyPassword } from './password';
 import { empLabel, type Ctx, type Env } from './routes';
@@ -53,6 +54,8 @@ function audit(env: Env, actor: string | null, action: string, entity: string, i
 const publicUser = (a: Actor) => ({
   id: a.id, display_name: a.display_name, role: a.role, employee_id: a.employee_id,
   must_change_password: a.must_change_password, consented: a.consented, has_license: a.has_license,
+  // สาขา: the branch this account works in (admin: null = admin กลาง, every branch)
+  branch_id: a.branch_id, central: isCentral(a),
 });
 
 /* ---------------------------------------------------------------------
@@ -227,6 +230,11 @@ export async function changePassword({ env, actor, req }: Ctx) {
 
 const USER_COLS = `id, display_name, employee_id, role, active, must_change_password, failed_logins,
   locked_until, last_login_at, password_changed_at, created_at`;
+/**
+ * สาขา of an account (alias u): an admin's own branch_id (null = admin กลาง), staff: their employee's branch.
+ * Admin สาขา see and manage only accounts of their branch; admin กลาง accounts only admin กลาง.
+ */
+const USER_BRANCH_SQL = `(CASE WHEN u.role = 'admin' THEN u.branch_id ELSE (SELECT e.branch_id FROM employees e WHERE e.id = u.employee_id) END)`;
 
 type URow = Record<string, unknown> & { active: number; must_change_password: number; locked_until: string | null };
 const userOut = (r: URow) => ({
@@ -238,7 +246,9 @@ const userOut = (r: URow) => ({
 
 export async function listUsers({ env, actor }: Ctx) {
   requireRole(actor, 'admin');
-  const { results } = await env.DB.prepare(`SELECT ${USER_COLS} FROM users ORDER BY id`).all<URow>();
+  const { results } = await env.DB.prepare(
+    `SELECT ${USER_COLS}, ${USER_BRANCH_SQL} AS branch_id FROM users u WHERE 1 = 1${branchSql(actor, USER_BRANCH_SQL)} ORDER BY id`,
+  ).all<URow>();
   return json(results.map(userOut));
 }
 
@@ -246,15 +256,27 @@ export async function listUsers({ env, actor }: Ctx) {
  * Every account signs in with its employee's code, so the employee must exist, must have a code,
  * and must not already be linked to another account (one employee = one account).
  */
-async function assertEmployee(env: Env, id: string | null, userIdSelf: string): Promise<{ name: string; code: string }> {
+async function assertEmployee(env: Env, actor: Actor, id: string | null, userIdSelf: string): Promise<{ name: string; code: string; branch_id: number | null }> {
   if (!id) throw bad('ต้องผูกบัญชีกับพนักงานที่มีรหัสพนักงาน');
-  const e = await env.DB.prepare(`SELECT name, emp_code FROM employees WHERE id = ?1`).bind(id).first<{ name: string; emp_code: string | null }>();
-  if (!e) throw bad('ไม่พบพนักงานที่เลือก');
+  const e = await env.DB.prepare(`SELECT name, emp_code, branch_id FROM employees WHERE id = ?1`).bind(id)
+    .first<{ name: string; emp_code: string | null; branch_id: number | null }>();
+  // สาขา: admin สาขา links only employees of their branch
+  if (!e || (!isCentral(actor) && e.branch_id !== actor.branch_id)) throw bad('ไม่พบพนักงานที่เลือก');
   if (!e.emp_code) throw bad(`${e.name || 'พนักงานคนนี้'} ยังไม่มีรหัสพนักงาน ใส่รหัสในตารางพนักงานก่อน`);
   const other = await env.DB.prepare(`SELECT id FROM users WHERE employee_id = ?1 AND id <> ?2`)
     .bind(id, userIdSelf).first<{ id: string }>();
   if (other) throw conflict(`${await empLabel(env, id)} มีบัญชีอยู่แล้ว`);
-  return { name: e.name, code: e.emp_code };
+  return { name: e.name, code: e.emp_code, branch_id: e.branch_id };
+}
+
+/**
+ * The branch an admin account manages (users.branch_id); staff accounts always null (they follow their employee).
+ * admin สาขา can only make admins of their own branch. admin กลาง: the branch sent (null = another admin กลาง);
+ * not sent → the account's current branch, or for a new admin the employee's branch.
+ */
+async function adminBranchFor(env: Env, actor: Actor, role: Role, sent: unknown, keep: number | null): Promise<number | null> {
+  if (role !== 'admin') return null;
+  return targetBranch(env.DB, actor, sent, keep);
 }
 
 export async function createUser({ env, actor, req }: Ctx) {
@@ -263,7 +285,8 @@ export async function createUser({ env, actor, req }: Ctx) {
   const role = b.role ?? 'user';
   if (!isRole(role)) throw bad('สิทธิ์ต้องเป็น admin หรือ user');
   const emp = optEmployeeId(b.employee_id, 'พนักงาน');
-  const e = await assertEmployee(env, emp, '');
+  const e = await assertEmployee(env, actor, emp, '');
+  const branch = await adminBranchFor(env, actor, role, b.branch_id, e.branch_id);
   // the account id is internal only; made from the employee code so it is unique and readable in logs
   const id = accountIdFor(e.code);
   const display = str(b.display_name, 'ชื่อที่แสดง', 100) || e.name;
@@ -272,49 +295,65 @@ export async function createUser({ env, actor, req }: Ctx) {
   if (exists) throw conflict(`มีบัญชีภายในชื่อ ${id} อยู่แล้ว`);
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO users (id, display_name, role, employee_id, password_hash, must_change_password) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
-    ).bind(id, display, role, emp, await hashPassword(pw), mustChangeFirst(pw, id)),
-    audit(env, actor.id, 'create', 'users', id, { role, display_name: display, employee_id: emp }),
+      `INSERT INTO users (id, display_name, role, employee_id, password_hash, must_change_password, branch_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+    ).bind(id, display, role, emp, await hashPassword(pw), mustChangeFirst(pw, id), branch),
+    audit(env, actor.id, 'create', 'users', id, { role, display_name: display, employee_id: emp, ...(role === 'admin' ? { branch_id: branch } : {}) }),
   ]);
   return json({ id, emp_code: e.code }, 201);
 }
 
-/** Make sure at least one active admin remains after a change to `target`. */
+/** Make sure at least one active admin กลาง (no branch) remains after a change to `target`. */
 async function assertAdminRemains(env: Env, target: string) {
-  const r = await env.DB.prepare(`SELECT count(*) AS n FROM users WHERE role = 'admin' AND active = 1 AND id <> ?1`)
+  const r = await env.DB.prepare(`SELECT count(*) AS n FROM users WHERE role = 'admin' AND active = 1 AND branch_id IS NULL AND id <> ?1`)
     .bind(target).first<{ n: number }>();
-  if (!r?.n) throw bad('ต้องมีผู้ดูแลระบบ (admin) ที่ใช้งานได้อย่างน้อย 1 คน');
+  if (!r?.n) throw bad('ต้องมีผู้ดูแลระบบกลาง (admin ที่ไม่ผูกสาขา) ที่ใช้งานได้อย่างน้อย 1 คน');
+}
+
+/** an account as stored, with its branch (see USER_BRANCH_SQL) */
+async function userRow(env: Env, actor: Actor, id: string) {
+  const cur = await env.DB.prepare(`SELECT role, active, branch_id AS admin_branch_id, employee_id, ${USER_BRANCH_SQL} AS branch_id FROM users u WHERE id = ?1`)
+    .bind(id).first<{ role: Role; active: number; admin_branch_id: number | null; employee_id: string | null; branch_id: number | null }>();
+  if (!cur) throw notFound('ไม่พบผู้ใช้นี้');
+  assertBranch(actor, cur.branch_id, 'ไม่พบผู้ใช้นี้');
+  return cur;
 }
 
 export async function updateUser({ env, actor, req, params }: Ctx) {
   requireRole(actor, 'admin');
   const id = reqUserId(decodeURIComponent(params[0]));
-  const cur = await env.DB.prepare(`SELECT role, active FROM users WHERE id = ?1`).bind(id).first<{ role: Role; active: number }>();
-  if (!cur) throw notFound('ไม่พบผู้ใช้นี้');
+  const cur = await userRow(env, actor, id);
   const b = await readJson(req);
   const display = b.display_name === undefined ? undefined : str(b.display_name, 'ชื่อที่แสดง', 100);
   const role = b.role === undefined ? cur.role : b.role;
   if (!isRole(role)) throw bad('สิทธิ์ต้องเป็น admin หรือ user');
   const active = b.active === undefined ? cur.active === 1 : bool(b.active, 'สถานะใช้งาน');
   const emp = b.employee_id === undefined ? undefined : optEmployeeId(b.employee_id, 'รหัสพนักงาน');
-  if (emp !== undefined) await assertEmployee(env, emp, id);
+  const e = emp !== undefined ? await assertEmployee(env, actor, emp, id) : null;
   const unlock = b.unlock === true;
+  // admin's branch: kept when not sent; a staff account made admin starts in its employee's branch
+  const empBranch = e ? e.branch_id : cur.role === 'admin' ? null : cur.branch_id;
+  const branch = await adminBranchFor(env, actor, role, b.branch_id, cur.role === 'admin' ? cur.admin_branch_id : empBranch);
 
-  const losesAdmin = cur.role === 'admin' && cur.active === 1 && (role !== 'admin' || !active);
-  if (losesAdmin) {
-    if (id === actor.id) throw bad('ไม่สามารถลดสิทธิ์หรือปิดบัญชีของตัวเองได้');
-    await assertAdminRemains(env, id);
+  // losing an admin กลาง: by role, by switching off, or by being tied to a branch
+  const losesAdmin = cur.role === 'admin' && cur.active === 1 && cur.admin_branch_id === null && (role !== 'admin' || !active || branch !== null);
+  if (id === actor.id && (role !== cur.role || !active || branch !== cur.admin_branch_id)) {
+    throw bad('ไม่สามารถลดสิทธิ์ ปิดบัญชี หรือย้ายสาขาของตัวเองได้');
   }
+  if (losesAdmin) await assertAdminRemains(env, id);
   const stmts = [
     env.DB.prepare(
       `UPDATE users SET
          display_name = coalesce(?2, display_name), role = ?3, active = ?4,
          employee_id = CASE WHEN ?5 = 1 THEN ?6 ELSE employee_id END,
          failed_logins = CASE WHEN ?7 = 1 THEN 0 ELSE failed_logins END,
-         locked_until  = CASE WHEN ?7 = 1 THEN NULL ELSE locked_until END
+         locked_until  = CASE WHEN ?7 = 1 THEN NULL ELSE locked_until END,
+         branch_id = ?8
        WHERE id = ?1`,
-    ).bind(id, display ?? null, role, active ? 1 : 0, emp === undefined ? 0 : 1, emp ?? null, unlock ? 1 : 0),
-    audit(env, actor.id, 'update', 'users', id, { display_name: display, role, active, employee_id: emp, unlock }),
+    ).bind(id, display ?? null, role, active ? 1 : 0, emp === undefined ? 0 : 1, emp ?? null, unlock ? 1 : 0, branch),
+    audit(env, actor.id, 'update', 'users', id, {
+      display_name: display, role, active, employee_id: emp, unlock,
+      ...(branch !== cur.admin_branch_id ? { branch_id: branch, from_branch_id: cur.admin_branch_id } : {}),
+    }),
   ];
   // a deactivated user, or one whose role changed, is signed out everywhere
   if (!active || role !== cur.role) stmts.push(env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1`).bind(id));
@@ -331,9 +370,8 @@ export async function deleteUser({ env, actor, params, exec }: Ctx) {
   requireRole(actor, 'admin');
   const id = reqUserId(decodeURIComponent(params[0]));
   if (id === actor.id) throw bad('ลบบัญชีของตัวเองไม่ได้');
-  const cur = await env.DB.prepare(`SELECT role, active FROM users WHERE id = ?1`).bind(id).first<{ role: Role; active: number }>();
-  if (!cur) throw notFound('ไม่พบผู้ใช้นี้');
-  if (cur.role === 'admin' && cur.active === 1) await assertAdminRemains(env, id);
+  const cur = await userRow(env, actor, id);
+  if (cur.role === 'admin' && cur.active === 1 && cur.admin_branch_id === null) await assertAdminRemains(env, id);
   const approved = await env.DB.prepare(
     `SELECT (SELECT count(*) FROM vehicle_inspections WHERE approved_by = ?1) + (SELECT count(*) FROM ppe_inspections WHERE approved_by = ?1) AS n`,
   ).bind(id).first<{ n: number }>();
@@ -354,8 +392,7 @@ export async function deleteUser({ env, actor, params, exec }: Ctx) {
 export async function resetPassword({ env, actor, req, params }: Ctx) {
   requireRole(actor, 'admin');
   const id = reqUserId(decodeURIComponent(params[0]));
-  const cur = await env.DB.prepare(`SELECT id FROM users WHERE id = ?1`).bind(id).first();
-  if (!cur) throw notFound('ไม่พบผู้ใช้นี้');
+  await userRow(env, actor, id);
   const b = await readJson(req);
   const pw = reqFirstPassword(b.password);
   await env.DB.batch([

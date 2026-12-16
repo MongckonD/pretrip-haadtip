@@ -10,6 +10,7 @@
  * Staff cannot use the rest of the app until they have a current license on file (gate in index.ts).
  */
 import { CONSENT_VERSION, requireRole, requireStaff } from './auth';
+import { assertBranch, branchSql } from './branch';
 import { HttpError, bad, conflict, json, notFound } from './http';
 import { audit, type Ctx } from './routes';
 import { isDate, todayTH } from './validate';
@@ -164,7 +165,7 @@ export async function listLicenses({ env, actor }: Ctx) {
      FROM driver_licenses l
      JOIN users u ON u.id = l.user_id
      LEFT JOIN employees e ON e.id = u.employee_id
-     WHERE l.replaced_at IS NULL AND u.role = 'user' AND u.active = 1`,
+     WHERE l.replaced_at IS NULL AND u.role = 'user' AND u.active = 1${branchSql(actor, 'e.branch_id')}`,
   ).all<LicenseRow & { user_id: string; display_name: string; employee_id: string | null; employee_name: string | null }>();
   const rows = results.map((r) => {
     const license = publicLicense(r);
@@ -183,9 +184,13 @@ export async function listLicenses({ env, actor }: Ctx) {
 export async function getLicensePhoto({ env, actor, params }: Ctx) {
   const id = decodeURIComponent(params[0]);
   if (!/^[0-9a-f]{32}$/.test(id)) throw notFound('ไม่พบรูป');
-  const row = await env.DB.prepare(`SELECT user_id, photo_r2_key FROM driver_licenses WHERE id = ?1`)
-    .bind(id).first<{ user_id: string; photo_r2_key: string | null }>();
+  // สาขา: an admin sees licences of their branch's staff (the employee's branch; admin กลาง: all)
+  const row = await env.DB.prepare(
+    `SELECT l.user_id, l.photo_r2_key, (SELECT e.branch_id FROM users u JOIN employees e ON e.id = u.employee_id WHERE u.id = l.user_id) AS branch_id
+       FROM driver_licenses l WHERE l.id = ?1`,
+  ).bind(id).first<{ user_id: string; photo_r2_key: string | null; branch_id: number | null }>();
   if (!row || (actor.role !== 'admin' && row.user_id !== actor.id)) throw notFound('ไม่พบรูป');
+  if (actor.role === 'admin' && row.user_id !== actor.id) assertBranch(actor, row.branch_id, 'ไม่พบรูป');
   if (!row.photo_r2_key) throw notFound('รูปนี้ถูกลบแล้ว (มีการส่งใบใหม่)');
   const obj = await env.LICENSES.get(row.photo_r2_key);
   if (!obj) throw notFound('ไม่พบรูป');

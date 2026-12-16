@@ -29,6 +29,7 @@
  * Hidden unless the Worker var FEATURE_STORE_LOG is "1" (every route answers 404 otherwise).
  */
 import { requireRole, requireStaff, type Actor } from './auth';
+import { branchSql } from './branch';
 import { HttpError, bad, conflict, json, notFound, readJson } from './http';
 import { NOW_SQL, assertMyCheck, audit, type CheckOwner, type Ctx, type Env } from './routes';
 import { isDate, photoPlate, todayTH } from './validate';
@@ -139,7 +140,7 @@ const idOf = (v: string) => {
  */
 async function storeCtx(env: Env, actor: Actor, id: string, change: boolean, allowCancelled = false): Promise<StoreCtx> {
   const s = await env.DB.prepare(
-    `SELECT p.id, p.photo_date, p.vehicle_id, p.r2_key, p.started_at, p.ended_at, p.cancelled_at, v.plate,
+    `SELECT p.id, p.photo_date, p.vehicle_id, p.r2_key, p.started_at, p.ended_at, p.cancelled_at, v.plate, p.branch_id,
             vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id, t.work_started_at, t.work_ended_at
        FROM store_photos p
        JOIN vehicles v ON v.id = p.vehicle_id
@@ -228,8 +229,8 @@ export async function addStorePhoto({ env, actor, req }: Ctx) {
   try {
     await env.DB.batch([
       env.DB.prepare(
-        `INSERT INTO store_photos (id, photo_date, vehicle_id, vehicle_inspection_id, r2_key, content_type, size_bytes, taken_at, created_by)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+        `INSERT INTO store_photos (id, photo_date, vehicle_id, vehicle_inspection_id, r2_key, content_type, size_bytes, taken_at, created_by, branch_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT branch_id FROM vehicles WHERE id = ?3))`,
       ).bind(id, day, c.vehicle_id, c.id, key, type, bytes.length, takenAt, actor.id),
       audit(env, actor, 'create', 'store_photos', id, { plate: c.plate }),
     ]);
@@ -495,11 +496,11 @@ export async function adminStoreLog({ env, actor, url }: Ctx) {
          ${arrive ? `LEFT JOIN trip_branch_arrivals a ON a.trip_activity_id = t.id
          LEFT JOIN users au ON au.id = a.arrived_by
          LEFT JOIN employees ae ON ae.id = au.employee_id` : ''}
-        WHERE t.activity_date BETWEEN ?1 AND ?2`,
+        WHERE t.activity_date BETWEEN ?1 AND ?2${branchSql(actor, 't.branch_id')}`,
     ).bind(from, to),
     env.DB.prepare(
       `${rowSql(env).replace('SELECT p.id,', 'SELECT p.photo_date, p.vehicle_id, (SELECT plate FROM vehicles WHERE id = p.vehicle_id) AS plate, p.id,')}
-        WHERE p.photo_date BETWEEN ?1 AND ?2 ORDER BY p.taken_at`,
+        WHERE p.photo_date BETWEEN ?1 AND ?2${branchSql(actor, 'p.branch_id')} ORDER BY p.taken_at`,
     ).bind(from, to),
   ]);
   type Day = {

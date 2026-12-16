@@ -22,6 +22,13 @@ export interface Actor {
   has_license: boolean;
   /** SHA-256 of this request's session token (to keep this session on password change) */
   session: string;
+  /**
+   * สาขา (migration 0041) this request is limited to — see worker/branch.ts.
+   * admin: the branch they manage (null = admin กลาง, every branch) · user: their employee's branch (null = none yet)
+   */
+  branch_id: number | null;
+  /** the employee's own branch (used when an admin works on the staff page, โหมดพนักงาน) */
+  employee_branch_id: number | null;
 }
 
 interface AuthEnv { DB: D1Database }
@@ -80,6 +87,8 @@ interface SessionRow {
   display_name: string; role: Role; active: number; employee_id: string | null; must_change_password: number;
   consented: number;
   has_license: number;
+  admin_branch_id: number | null;
+  employee_branch_id: number | null;
 }
 
 /**
@@ -94,6 +103,7 @@ export async function authenticate(req: Request, env: AuthEnv, exec?: ExecutionC
   const row = await env.DB.prepare(
     `SELECT s.user_id, s.expires_at, s.last_seen_at,
             u.display_name, u.role, u.active, u.employee_id, u.must_change_password,
+            u.branch_id AS admin_branch_id, (SELECT e.branch_id FROM employees e WHERE e.id = u.employee_id) AS employee_branch_id,
             EXISTS (SELECT 1 FROM user_consents c WHERE c.user_id = s.user_id AND c.version = ?2) AS consented,
             EXISTS (SELECT 1 FROM driver_licenses d WHERE d.user_id = s.user_id AND d.replaced_at IS NULL) AS has_license
      FROM sessions s JOIN users u ON u.id = s.user_id
@@ -115,6 +125,8 @@ export async function authenticate(req: Request, env: AuthEnv, exec?: ExecutionC
     id: row.user_id, display_name: row.display_name, role: row.role, employee_id: row.employee_id,
     must_change_password: row.must_change_password === 1, consented: row.consented === 1,
     has_license: row.has_license === 1, session: hash,
+    branch_id: row.role === 'admin' ? row.admin_branch_id : row.employee_branch_id,
+    employee_branch_id: row.employee_branch_id,
   };
 }
 

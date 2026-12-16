@@ -6,6 +6,7 @@
  * "จบงาน" is refused while a store timer (บันทึกเวลาร้านค้า) still runs.
  */
 import { requireRole, requireStaff } from './auth';
+import { assertBranch, branchSql } from './branch';
 import { bad, conflict, json, notFound, readJson } from './http';
 import { NOW_SQL, assertMyCheck, audit, dateFilter, findVehicleByPlate, type CheckOwner, type Ctx } from './routes';
 import { plate, todayTH } from './validate';
@@ -25,9 +26,9 @@ function tripOut(r: Row) {
   };
 }
 
-export async function listTripActivities({ env, url }: Ctx) {
+export async function listTripActivities({ env, url, actor }: Ctx) {
   const f = dateFilter(url);
-  const where = f.sql.replace('inspect_date', 'activity_date');
+  const where = f.sql.replace('inspect_date', 'activity_date') + branchSql(actor, 'branch_id');
   const { results } = await env.DB.prepare(
     `SELECT * FROM v_trip_activity_summary WHERE ${where} ORDER BY activity_date, work_started_at, plate`,
   ).bind(...f.args).all<Row>();
@@ -76,8 +77,8 @@ export async function startWork({ env, actor, req }: Ctx) {
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO trip_activities (id, activity_date, vehicle_id, dman_id, vehicle_inspection_id,
-         created_by, updated_by, work_started_at, work_started_by)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?6)`,
+         created_by, updated_by, work_started_at, work_started_by, branch_id)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?6, (SELECT branch_id FROM vehicles WHERE id = ?3))`,
     ).bind(id, date, vehicle.id, vi.dman_id, vi.id, actor.id, now),
     audit(env, actor, 'create', 'trip_activities', id, { date, plate: vehicle.plate, work_started_at: now }),
   ]);
@@ -134,9 +135,10 @@ export async function adminEndWork({ env, actor, params }: Ctx) {
   requireRole(actor, 'admin');
   const id = decodeURIComponent(params[0]);
   const cur = await env.DB.prepare(
-    `SELECT t.activity_date, t.work_started_at, t.work_ended_at, v.plate FROM trip_activities t JOIN vehicles v ON v.id = t.vehicle_id WHERE t.id = ?1`,
-  ).bind(id).first<{ activity_date: string; work_started_at: string | null; work_ended_at: string | null; plate: string }>();
+    `SELECT t.activity_date, t.work_started_at, t.work_ended_at, t.branch_id, v.plate FROM trip_activities t JOIN vehicles v ON v.id = t.vehicle_id WHERE t.id = ?1`,
+  ).bind(id).first<{ activity_date: string; work_started_at: string | null; work_ended_at: string | null; branch_id: number | null; plate: string }>();
   if (!cur) throw notFound('ไม่พบบันทึกนี้');
+  assertBranch(actor, cur.branch_id, 'ไม่พบบันทึกนี้');
   if (!cur.work_started_at) throw bad('ยังไม่ได้เริ่มการทำงาน');
   if (cur.work_ended_at) throw conflict('จบงานไปแล้ว');
   if (env.FEATURE_STORE_LOG === '1') {
