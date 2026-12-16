@@ -58,8 +58,6 @@
 | `MONEY_HANDOVER` | ส่งมอบเงินที่สาขา | เปิด | เปิด |
 | `PPE_PHOTO` | รูปทีมยืนยันการตรวจ PPE (บังคับก่อนบันทึก) | ปิด | เปิด |
 | `BRANCH_ARRIVAL` | ถึงสาขา (ต้องเปิด `MONEY_HANDOVER` ด้วย) | ปิด | เปิด |
-| `STORE_DELIVERY`, `STORE_TIMER` | ระบบแผนส่งร้านแบบเดิม (API) | เปิด | เปิด |
-| `ADMIN_PLAN`, `STAFF_STORES`, `STORE_REPORTS` | หน้าแผนส่งร้านแบบเดิม | ปิด | ปิด |
 
 เปิดใช้: ตั้งเป็น `1` ทั้งใน `.env.production` และ `[vars]` ของ `wrangler.toml` แล้ว `npm run deploy` (ไม่ต้องแก้ฐานข้อมูล)
 

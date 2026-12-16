@@ -2,7 +2,7 @@
  * Admin "PPE" (/admin/ppe): PPE results per person per day, laid out like สรุป / สถานะรถ.
  *   filters (date range, employee, plate, result, missing item) → cards → table (10 / page) → CSV
  * One row = one employee on one day: everyone on a vehicle team that day (expected, may be "ยังไม่ตรวจ")
- * plus anyone who has a PPE sheet. Same rule as the DB view v_daily_ppe_status. PPE needs no approval.
+ * plus anyone who has a PPE sheet. PPE needs no approval.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ComboText } from '../components/Fields';
@@ -63,7 +63,7 @@ export function PpeReportPage() {
   }, [applied.from, applied.to]);
   useEffect(() => { setData(null); load(); }, [load]);
 
-  /** person-days: every crew member of the day's vehicle checks + anyone with a PPE sheet (= v_daily_ppe_status) */
+  /** person-days: every crew member of the day's vehicle checks + anyone with a PPE sheet */
   const all = useMemo<Row[]>(() => {
     if (!data) return [];
     const pos = new Map(employees.map((e) => [e.id, e.role]));

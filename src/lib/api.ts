@@ -18,8 +18,6 @@ export const {
   listPpeInspections, savePpeInspections, deletePpeInspection,
   listTripActivities, deleteTripActivity, startWork, endWork,
   getMyLicense, saveMyLicense, listLicenses, licensePhotoUrl,
-  listDeliveryPlan, importDeliveryPlan, addDeliveryStop, removeDeliveryStop, clearDeliveryPlan,
-  startStoreVisit, endStoreVisit, resumeStoreVisit, saveStoreVisit, failStoreVisit, deleteStoreVisit, devResetStoreVisits, listStoreVisitReport,
   listStorePhotos, addStorePhoto, replaceStorePhoto, storeTimer, putEquipmentPhoto, deleteEquipmentPhoto, addSafetyPhoto, deleteSafetyPhoto, deleteStoreFrontPhoto, saveStoreInfo, cancelStore, uncancelStore,
   getMoneyHandover, stampMoneyHandover, undoMoneyHandover, getBranchArrival, stampBranchArrival, undoBranchArrival, getReturnMileage, saveReturnMileage, adminEndWork, adminStoreLog,
 } = api;

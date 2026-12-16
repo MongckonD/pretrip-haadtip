@@ -291,24 +291,3 @@ export function useSignedUrls(paths: string[]) {
   }, [key]);
   return urls;
 }
-
-export function Kpi(props: { value: string | number; label: string; tone?: 'good' | 'bad' | '' }) {
-  return (
-    <div className={`kpi ${props.tone ?? ''}`}>
-      <b>{props.value}</b>
-      <span>{props.label}</span>
-    </div>
-  );
-}
-
-export function ConfirmDelete(props: { onConfirm: () => void }) {
-  const [ask, setAsk] = useState(false);
-  return ask ? (
-    <>
-      <button className="btn danger sm" onClick={() => { setAsk(false); props.onConfirm(); }}>ยืนยันลบ</button>
-      <button className="btn ghost sm" onClick={() => setAsk(false)}>ยกเลิก</button>
-    </>
-  ) : (
-    <button className="btn danger sm" onClick={() => setAsk(true)}>ลบ</button>
-  );
-}

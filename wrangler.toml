@@ -48,12 +48,8 @@ bucket_name = "pretrip-inspection-photos"
 binding = "LICENSES"
 bucket_name = "pretrip-driver-licenses"
 
-# store delivery (ร้านค้าที่ต้องส่ง): "1" = API on, anything else = 404 — on since version 1.1.0
-# local development turns it on in .dev.vars
+# feature switches: "1" = on (local development turns them on in .dev.vars)
 [vars]
-FEATURE_STORE_DELIVERY = "1"
-# store timer (จับเวลาร้านค้า, table store_visits): on since version 1.2.0
-FEATURE_STORE_TIMER = "1"
 # บันทึกเวลาร้านค้า (store_photos, migrations 0028–0031) + admin ข้อมูลเวลาร้านค้า: on since 2026-11-29
 FEATURE_STORE_LOG = "1"
 # ส่งมอบเงินที่สาขา (trip_money_handovers, migration 0032): on since 2026-11-29

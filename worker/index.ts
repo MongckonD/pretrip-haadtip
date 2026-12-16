@@ -13,10 +13,9 @@ import * as r from './routes';
 import type { Ctx, Env } from './routes';
 import * as trip from './trip-routes';
 import * as imp from './import-routes';
-import * as dp from './delivery-routes';
-import * as sv from './store-visit-routes';
 import * as sp from './store-photo-routes';
 import * as money from './money-routes';
+import { linePushSummary, linePushWork, lineWebhook } from './line-bot';
 
 /**
  * true  = staff must send a driving-licence photo before using anything else (no skipping)
@@ -59,22 +58,6 @@ const ROUTES: Route[] = [
   { m: 'POST', re: /^\/api\/import\/employees$/, h: imp.importEmployees },
   { m: 'POST', re: /^\/api\/import\/vehicles$/, h: imp.importVehicles },
 
-  // store delivery plan (hidden unless FEATURE_STORE_DELIVERY = "1")
-  { m: 'GET', re: /^\/api\/delivery-plan$/, h: dp.listDeliveryPlan },
-  { m: 'POST', re: /^\/api\/delivery-plan\/import$/, h: dp.importDeliveryPlan },
-  { m: 'POST', re: /^\/api\/delivery-plan$/, h: dp.addDeliveryStop },
-  { m: 'DELETE', re: /^\/api\/delivery-plan$/, h: dp.clearDeliveryPlan },
-  { m: 'DELETE', re: /^\/api\/delivery-plan\/([^/]+)$/, h: dp.removeDeliveryStop },
-  // store timer (hidden unless FEATURE_STORE_TIMER = "1"); the statuses come with GET /api/delivery-plan
-  { m: 'POST', re: /^\/api\/store-visits\/start$/, h: sv.startStoreVisit },
-  { m: 'POST', re: /^\/api\/store-visits\/fail$/, h: sv.failStoreVisit },
-  { m: 'POST', re: /^\/api\/store-visits\/([^/]+)\/end$/, h: sv.endStoreVisit },
-  { m: 'POST', re: /^\/api\/store-visits\/([^/]+)\/resume$/, h: sv.resumeStoreVisit },
-  { m: 'POST', re: /^\/api\/store-visits\/([^/]+)\/save$/, h: sv.saveStoreVisit },
-  { m: 'GET', re: /^\/api\/store-visits$/, h: sv.listStoreVisitReport },
-  { m: 'DELETE', re: /^\/api\/store-visits$/, h: sv.devResetStoreVisits },
-  { m: 'DELETE', re: /^\/api\/store-visits\/([^/]+)$/, h: sv.deleteStoreVisit },
-
   // บันทึกเวลาร้านค้า: store-front photos of the team (FEATURE_STORE_LOG)
   { m: 'GET', re: /^\/api\/store-photos$/, h: sp.listStorePhotos },
   { m: 'POST', re: /^\/api\/store-photos$/, h: sp.addStorePhoto },
@@ -107,15 +90,12 @@ const ROUTES: Route[] = [
   { m: 'POST', re: /^\/api\/vehicle-inspections$/, h: r.saveVehicleInspection },
   { m: 'DELETE', re: /^\/api\/vehicle-inspections\/([^/]+)$/, h: r.deleteVehicleInspection },
   { m: 'POST', re: /^\/api\/vehicle-inspections\/([^/]+)\/approval$/, h: r.approveVehicle },
-  { m: 'DELETE', re: /^\/api\/vehicle-inspections\/([^/]+)\/approval$/, h: r.unapproveVehicle },
   { m: 'POST', re: /^\/api\/vehicle-inspections\/([^/]+)\/rejection$/, h: r.rejectVehicle },
   { m: 'DELETE', re: /^\/api\/vehicle-inspections\/([^/]+)\/rejection$/, h: r.unrejectVehicle },
 
   { m: 'GET', re: /^\/api\/ppe-inspections$/, h: r.listPpeInspections },
   { m: 'POST', re: /^\/api\/ppe-inspections$/, h: r.savePpeInspections },
   { m: 'DELETE', re: /^\/api\/ppe-inspections\/([^/]+)$/, h: r.deletePpeInspection },
-  { m: 'POST', re: /^\/api\/ppe-inspections\/([^/]+)\/approval$/, h: r.approvePpe },
-  { m: 'DELETE', re: /^\/api\/ppe-inspections\/([^/]+)\/approval$/, h: r.unapprovePpe },
 
   { m: 'GET', re: /^\/api\/trip-activities$/, h: trip.listTripActivities },
   { m: 'DELETE', re: /^\/api\/trip-activities\/([^/]+)$/, h: trip.deleteTripActivity },
@@ -136,7 +116,6 @@ const ROUTES: Route[] = [
   { m: 'POST', re: /^\/api\/photos\/delete$/, h: r.deletePhotos },
   { m: 'GET', re: /^\/api\/photos\/(.+)$/, h: r.getPhoto },
 
-  { m: 'GET', re: /^\/api\/reports\/([a-z-]+)(?:\.(csv|json))?$/, h: r.getReport },
 ];
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -150,6 +129,10 @@ function withSecurityHeaders(res: Response): Response {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) out.headers.set(k, v);
   return out;
 }
+
+/** wrangler.toml crons (UTC): LINE Pre-Trip summary 09:30 Thai time, LINE work times 20:00 Thai time */
+const LINE_SUMMARY_CRON = '30 2 * * *';
+const LINE_WORK_CRON = '0 13 * * *';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 
@@ -298,6 +281,8 @@ export default {
       return isStaticFile(url.pathname) ? serveStatic(req, env, exec) : servePage(req, env, exec);
     }
     try {
+      // LINE bot: LINE's servers call this without a session or our page's headers (own checks inside)
+      if (url.pathname === '/api/line/webhook' && req.method === 'POST') return withSecurityHeaders(await lineWebhook(req, env, exec));
       return withSecurityHeaders(await handleApi(req, env, exec));
     } catch (e) {
       if (e instanceof HttpError) return withSecurityHeaders(errorResponse(e.status, e.message));
@@ -308,7 +293,17 @@ export default {
     }
   },
 
-  async scheduled(_event: ScheduledController, env: Env, exec: ExecutionContext) {
+  async scheduled(event: ScheduledController, env: Env, exec: ExecutionContext) {
+    // 02:30 UTC = 09:30 Thai time: Pre-Trip summary (as /เช็ครถ) to the LINE groups
+    if (event.cron === LINE_SUMMARY_CRON) {
+      exec.waitUntil(linePushSummary(env).then((n) => console.log(`LINE summary sent to ${n} group(s)`)).catch((e) => console.error('LINE summary failed', e)));
+      return;
+    }
+    // 13:00 UTC = 20:00 Thai time: work times (as /เช็คงาน) to the LINE groups
+    if (event.cron === LINE_WORK_CRON) {
+      exec.waitUntil(linePushWork(env).then((n) => console.log(`LINE work times sent to ${n} group(s)`)).catch((e) => console.error('LINE work times failed', e)));
+      return;
+    }
     exec.waitUntil(Promise.all([
       r.cleanupOrphanPhotos(env).then((n) => console.log(`cleanup: removed ${n} orphan photos`)),
       a.cleanupAuth(env).then(() => console.log('cleanup: expired sessions removed')),

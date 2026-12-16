@@ -5,8 +5,6 @@
  *   DATA เวลาทำงาน    1 row = 1 vehicle / day (start / end of work, minutes worked)
  *                    + เวลาทำงานของพนักงาน: 1 row = 1 employee / day — every crew member (D-Man / Helper 1 / Helper 2) of the
  *                    vehicle's check gets that day's work time (same rule as "ชั่วโมงรวม" on the Summary page)
- *   DATA ร้านค้า      1 row = 1 store of the delivery plan / day (plan bills / cases + delivery status and times,
- *                    database view v_store_visit_summary) — only with the store switches on
  *   DATA เวลาร้านค้า   1 row = 1 store of the new store log (travel time, time inside, type, cases, photos)
  *                    + เวลาส่งมอบเงินที่สาขา: 1 row = 1 vehicle / day — only with the storeLog switch on (GET /api/admin/store-log)
  * Only the open tab is read from the database (fewer rows read).
@@ -14,11 +12,11 @@
 import { useEffect, useState } from 'react';
 import { useMaster, type MasterCtx } from '../components/MasterContext';
 import { RefreshButton } from '../components/RefreshButton';
-import { adminStoreLog, listPpeInspections, listStoreVisitReport, listTripActivities, listVehicleInspections } from '../lib/api';
+import { adminStoreLog, listPpeInspections, listTripActivities, listVehicleInspections } from '../lib/api';
 import { activeStores, cancelText, storeMin, tm, travelMin } from '../lib/storeLog';
 import { FEATURES } from '../lib/features';
-import { hhmm, storeTypeName, type StoreType } from '../lib/storeVisit';
-import type { PpeInspection, StoreEquipSlot, StoreLogReport, StoreVisitReportRow, TripActivity, VehicleInspection } from '../lib/types';
+import { storeTypeName, type StoreType } from '../lib/storeVisit';
+import type { PpeInspection, StoreEquipSlot, StoreLogReport, TripActivity, VehicleInspection } from '../lib/types';
 import { PHOTO_STATUS, downloadText, errMsg, pad2, toCsv } from '../lib/utils';
 
 type Cell = string | number;
@@ -103,25 +101,6 @@ function employeeWorkTable(V: VehicleInspection[], T: TripActivity[], m: MasterC
   return { head, rows, codeFrom: -1, codeTo: -1 };
 }
 
-const STATUS_TEXT: Record<StoreVisitReportRow['status'], string> = { done: 'ส่งสำเร็จ', failed: 'ส่งไม่สำเร็จ', open: 'กำลังส่ง', none: 'ยังไม่ส่ง' };
-const METHOD_TEXT: Record<string, string> = { trolley: 'รถเข็น', carry: 'ยก / แบก', both: 'ทั้งสองแบบ' };
-
-function storeTable(S: StoreVisitReportRow[]): Table {
-  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'รหัสร้าน', 'ชื่อร้าน', 'ประเภทร้าน', 'จำนวนบิล', 'ลังตามแผน',
-    'สถานะการส่ง', 'เวลาจอด', 'เวลาออก', 'เวลาที่ร้าน (นาที)', 'ลังที่ส่ง', 'นาที/ลัง', 'SKU', 'ระยะทาง (ม.)', 'วิธีขนย้าย', 'หมายเหตุ', 'บันทึกโดย'];
-  const rows = [...S].sort((a, b) => a.plan_date.localeCompare(b.plan_date) || a.plate.localeCompare(b.plate, 'th')
-    || (a.started_at ?? '9').localeCompare(b.started_at ?? '9') || a.sort_order - b.sort_order).map((r) => {
-    const min = r.seconds != null ? Number((r.seconds / 60).toFixed(1)) : '';
-    return [
-      r.plan_date, r.plan_date.slice(0, 7), r.plate, r.dman_name ?? '', r.sap_code, r.store_name, r.store_type, r.bills, r.plan_cases ?? '',
-      STATUS_TEXT[r.status], r.started_at ? hhmm(r.started_at) : '', r.ended_at ? hhmm(r.ended_at) : '', min,
-      r.status === 'done' ? (r.cases ?? '') : '', r.status === 'done' && r.seconds != null && r.cases ? (r.seconds / 60 / r.cases).toFixed(2) : '',
-      r.skus ?? '', r.distance_m ?? '', r.move_method ? METHOD_TEXT[r.move_method] : '', r.note, r.by_name ?? '',
-    ];
-  });
-  return { head, rows, codeFrom: -1, codeTo: -1 };
-}
-
 /* ---- DATA เวลาร้านค้า (new store log: staff page "บันทึกเวลาร้านค้า" + "ส่งมอบเงินที่สาขา") ---- */
 const EQUIP: { slot: StoreEquipSlot; name: string }[] = [
   { slot: 'fridge_before', name: 'ตู้เย็น ก่อน' }, { slot: 'fridge_after', name: 'ตู้เย็น หลัง' },
@@ -173,13 +152,12 @@ function DataTable({ t, month }: { t: Table; month: string }) {
   );
 }
 
-type Tab = 'car' | 'ppe' | 'work' | 'store' | 'storelog';
+type Tab = 'car' | 'ppe' | 'work' | 'storelog';
 const TABS: { key: Tab; title: string; note: string }[] = [
   { key: 'car', title: 'DATA รถ', note: '1 แถว = รถ 1 คัน / วัน · 1 = ผ่าน, 2 = ไม่ผ่าน, 3 = ไม่เกี่ยวข้อง' },
   { key: 'ppe', title: 'DATA PPE', note: '1 แถว = พนักงาน 1 คน / วัน · 1 = มี, 2 = ไม่มี, 3 = ไม่เกี่ยวข้อง' },
   { key: 'work', title: 'DATA เวลาทำงาน', note: '1 แถว = รถ 1 คัน / วัน' },
   { key: 'storelog', title: 'DATA เวลาร้านค้า', note: '1 แถว = ร้าน 1 ร้าน' },
-  { key: 'store', title: 'DATA ร้านค้า', note: '1 แถว = ร้าน 1 ร้านในแผนส่ง / วัน · แผนส่ง + สถานะและเวลาที่ร้าน' },
 ];
 const TAB_KEY = 'admin-data-tab';
 const readTab = (): Tab => { try { const t = localStorage.getItem(TAB_KEY) as Tab | null; return t && TABS.some((x) => x.key === t) ? t : 'car'; } catch { return 'car'; } };
@@ -206,14 +184,11 @@ function useTabData(tab: Tab, month: string, reloadKey: number) {
           { key: 'work-employee', title: 'เวลาทำงานของพนักงาน', note: '1 แถว = พนักงาน 1 คน / วัน', table: employeeWorkTable(veh, trips, master) },
         ];
       }
-      if (tab === 'storelog') {
-        const r = await adminStoreLog(`${month}-01`, lastDay(month));
-        return [
-          { table: storeLogTable(r) },
-          ...(r.money ? [{ key: 'storelog-money', title: r.arrive ? 'เวลาถึงสาขา / ส่งมอบเงิน' : 'เวลาส่งมอบเงินที่สาขา', note: '1 แถว = รถ 1 คัน / วัน', table: moneyTable(r) }] : []),
-        ];
-      }
-      return [{ table: storeTable(await listStoreVisitReport(`${month}-01`, lastDay(month))) }];
+      const r = await adminStoreLog(`${month}-01`, lastDay(month));
+      return [
+        { table: storeLogTable(r) },
+        ...(r.money ? [{ key: 'storelog-money', title: r.arrive ? 'เวลาถึงสาขา / ส่งมอบเงิน' : 'เวลาส่งมอบเงินที่สาขา', note: '1 แถว = รถ 1 คัน / วัน', table: moneyTable(r) }] : []),
+      ];
     };
     load().then((tables) => { if (alive) setState({ key, tables, error: '' }); })
       .catch((e) => { if (alive) setState({ key, tables: null, error: errMsg(e) }); });
@@ -223,8 +198,7 @@ function useTabData(tab: Tab, month: string, reloadKey: number) {
 }
 
 export function DataPage({ month, setMonth }: { month: string; setMonth: (m: string) => void }) {
-  const tabs = TABS.filter((t) => (t.key !== 'store' || (FEATURES.storeDelivery && FEATURES.storeTimer && FEATURES.storeReports))
-    && (t.key !== 'storelog' || FEATURES.storeLog));
+  const tabs = TABS.filter((t) => t.key !== 'storelog' || FEATURES.storeLog);
   const [tab, setTabRaw] = useState<Tab>(() => { const t = readTab(); return tabs.some((x) => x.key === t) ? t : 'car'; });
   const setTab = (t: Tab) => { setTabRaw(t); try { localStorage.setItem(TAB_KEY, t); } catch { /* storage unavailable */ } };
   const cur = tabs.find((t) => t.key === tab) ?? tabs[0];

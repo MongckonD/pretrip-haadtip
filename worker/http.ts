@@ -58,8 +58,6 @@ export function mapDbError(e: unknown): HttpError | null {
   if (msg.includes('UNIQUE constraint failed: vehicle_inspections')) return conflict('รถคันนี้มีบันทึกการตรวจของวันนี้แล้ว');
   if (msg.includes('UNIQUE constraint failed: ppe_inspections')) return conflict('พนักงานคนนี้มีบันทึก PPE ของวันนี้แล้ว');
   if (msg.includes('UNIQUE constraint failed: vehicle_inspection_photos.r2_key')) return conflict('รูปนี้ถูกใช้ในบันทึกอื่นแล้ว');
-  if (msg.includes('delivery_bills.bill_no') || msg.includes('delivery_bills_bill_uq')) return conflict('เลขที่บิลนี้มีอยู่ในแผนส่งแล้ว บิลหนึ่งใบส่งได้ครั้งเดียว');
-  if (msg.includes('delivery_plan.plan_date') || msg.includes('delivery_plan_day_store_uq')) return conflict('ร้านนี้อยู่ในแผนส่งของวันนี้แล้ว (ร้านเดียวกันส่งได้คันเดียว) โหลดรายการใหม่แล้วลองอีกครั้ง');
   if (msg.includes('UNIQUE constraint failed: vehicles')) return conflict('ทะเบียนนี้มีอยู่แล้ว');
   if (msg.includes('UNIQUE constraint failed: employees.emp_code')) return conflict('รหัสพนักงานนี้ใช้กับพนักงานคนอื่นแล้ว');
   if (msg.includes('UNIQUE constraint failed: users.employee_id')) return conflict('พนักงานคนนี้ผูกกับบัญชีอื่นอยู่แล้ว');
@@ -67,12 +65,6 @@ export function mapDbError(e: unknown): HttpError | null {
   if (msg.includes('UNIQUE constraint failed: driver_licenses.license_no')) return conflict('เลขที่ใบขับขี่นี้ถูกใช้กับบัญชีอื่นแล้ว');
   if (msg.includes('MILEAGE_REQUIRED:')) return bad('กรอกเลขไมล์ก่อนส่ง');
   if (msg.includes('ONE_VEHICLE_A_DAY:')) return conflict('วันนี้คุณตรวจรถคันอื่นไปแล้ว · ตรวจรถได้วันละ 1 คัน');
-  if (msg.includes('STORE_OPEN:')) return conflict('ยังมีร้านที่กำลังส่ง / ยังไม่บันทึก จบร้านนั้นและบันทึกก่อน จึงจะจบงานได้');
-  if (msg.includes('WORK_ENDED:')) return conflict('รถคันนี้จบงานแล้ว จับเวลาร้านค้าหรือเปลี่ยนสถานะร้านไม่ได้');
-  if (msg.includes('STORE_VISIT_FINAL:')) return conflict('ส่งสำเร็จแล้ว แก้ไขไม่ได้');
-  if (msg.includes('STORE_VISIT_MISMATCH:')) return conflict('ร้านนี้ไม่ได้อยู่ในแผนของรถคันนี้วันนี้');
-  if (msg.includes('store_visits.trip_activity_id') || msg.includes('store_visits_one_open_uq')) return conflict('มีร้านที่กำลังจับเวลาอยู่แล้ว จบร้านนั้นก่อน (กดรีเฟรช)');
-  if (msg.includes('store_visits.plan_id')) return conflict('ร้านนี้มีสถานะแล้ว กดรีเฟรช');
   if (msg.includes('FOREIGN KEY constraint failed')) return conflict('ข้อมูลอ้างอิงไม่ถูกต้อง หรือมีประวัติการใช้งานอยู่');
   if (msg.includes('CHECK constraint failed')) return bad('ข้อมูลไม่ผ่านเงื่อนไขของระบบ');
   if (msg.includes('NOT NULL constraint failed')) return bad('ข้อมูลที่จำเป็นไม่ครบ');

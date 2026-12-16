@@ -38,10 +38,5 @@ export const travelMin = (d: StoreLogDay, i: number) => {
   const to = d.stores[i]?.taken_at ?? null;
   return from && to ? (Date.parse(to) - Date.parse(from)) / 60_000 : null;
 };
-export const travelNote = (d: StoreLogDay, i: number) => {
-  const p = d.stores[i - 1];
-  const from = i === 0 ? 'จากเริ่มงาน' : p.cancel && !p.ended_at ? `จากถึงร้านที่ ${i} (ยกเลิก)` : `จากหยุดเวลาร้านที่ ${i}`;
-  return from + (travelFrom(d, i) ? ` ${tm(travelFrom(d, i))}` : '');
-};
 /** stores that count in averages / cases / photo totals (not cancelled) */
 export const activeStores = (stores: StorePhoto[]) => stores.filter((s) => !s.cancel);

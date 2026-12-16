@@ -12,10 +12,6 @@ export interface Env {
   /** driver-licence photos only (separate private bucket) */
   LICENSES: R2Bucket;
   ASSETS: Fetcher;
-  /** "1" = store delivery (ร้านค้าที่ต้องส่ง) API on; anything else = its routes answer 404 (version 1) */
-  FEATURE_STORE_DELIVERY?: string;
-  /** "1" = store timer (จับเวลาร้านค้า, store_visits) API on; needs FEATURE_STORE_DELIVERY too — otherwise 404 */
-  FEATURE_STORE_TIMER?: string;
   /** "1" = บันทึกเวลาร้านค้า (store_photos, migration 0028) API on — staging only for now; otherwise 404 */
   FEATURE_STORE_LOG?: string;
   /** "1" = ส่งมอบเงินที่สาขา (trip_money_handovers, migration 0032) API on — staging only for now; otherwise 404 */
@@ -32,6 +28,13 @@ export interface Env {
   FEATURE_STORE_SAFETY?: string;
   /** "1" = an admin linked to an employee may switch to the staff page and work there as staff */
   FEATURE_STAFF_MODE?: string;
+  /** LINE bot (worker/line-bot.ts): secrets; the bot is off (404) until both are set */
+  LINE_CHANNEL_SECRET?: string;
+  LINE_CHANNEL_ACCESS_TOKEN?: string;
+  /** LINE groups / chats the bot answers and sends the 09:30 / 20:00 summaries to, comma separated */
+  LINE_GROUP_IDS?: string;
+  /** local tests only: send LINE messages here instead of api.line.me */
+  LINE_API_URL?: string;
 }
 
 export interface Ctx {
@@ -105,14 +108,13 @@ export function dateFilter(url: URL): { sql: string; args: string[] } {
  * ===================================================================== */
 
 export async function getMaster({ env }: Ctx) {
-  const [emps, vehs, items, ppe, slots, roles, areas] = await env.DB.batch([
+  const [emps, vehs, items, ppe, slots, roles] = await env.DB.batch([
     env.DB.prepare(`SELECT id, name, coalesce(role, '') AS role, active, coalesce(emp_code, '') AS code, hidden FROM employees ORDER BY id`),
     env.DB.prepare(`SELECT id, plate, type, active FROM vehicles ORDER BY plate`),
     env.DB.prepare(`SELECT item_no, name, hint, active FROM check_items ORDER BY item_no`),
     env.DB.prepare(`SELECT code, name, sort_order, active FROM ppe_items ORDER BY sort_order, code`),
     env.DB.prepare(`SELECT code, name, sort_order FROM photo_slots WHERE active = 1 ORDER BY sort_order, code`),
     env.DB.prepare(`SELECT code FROM employee_roles ORDER BY sort_order, code`),
-    env.DB.prepare(`SELECT code, name, description, sort_order, active FROM area_types ORDER BY sort_order, code`),
   ]);
   type R = Record<string, unknown>;
   const b = (r: R, k: string) => ({ ...r, [k]: r[k] === 1 });
@@ -123,7 +125,6 @@ export async function getMaster({ env }: Ctx) {
     ppeItems: (ppe.results as R[]).map((r) => b(r, 'active')),
     photoSlots: slots.results,
     roles: (roles.results as { code: string }[]).map((r) => r.code),
-    areaTypes: (areas.results as R[]).map((r) => b(r, 'active')),
   });
 }
 
@@ -202,7 +203,6 @@ export async function putVehicle({ env, actor, req }: Ctx) {
     if (!cur) throw notFound('ไม่พบรถคันนี้');
     if (same && same.id !== id) throw conflict(`ทะเบียน ${same.plate} มีอยู่แล้ว`);
     // switching off: not while it still has stores to deliver
-    if (!active && cur.active === 1) await assertNoOpenDeliveries(env, id, cur.plate);
     await env.DB.batch([
       env.DB.prepare(
         `UPDATE vehicles SET plate = ?2, type = ?3, active = ?4,
@@ -260,33 +260,16 @@ export async function deleteEmployee({ env, actor, params }: Ctx) {
   return json({ ok: true });
 }
 
-/**
- * A vehicle with stores to deliver today or later cannot be deleted or switched off: those stores would drop out of
- * every list (staff can no longer pick the vehicle). The admin moves or removes them first.
- */
-async function assertNoOpenDeliveries(env: Env, vehicleId: string, plateText: string) {
-  const open = await env.DB.prepare(
-    `SELECT count(*) AS stores, min(plan_date) AS first_date FROM delivery_plan WHERE vehicle_id = ?1 AND plan_date >= ?2`,
-  ).bind(vehicleId, todayTH()).first<{ stores: number; first_date: string | null }>();
-  if (open?.stores) {
-    throw conflict(`รถ ${plateText} มีแผนส่ง ${open.stores} ร้าน ตั้งแต่วันที่ ${open.first_date} `
-      + 'ย้ายร้านไปรถคันอื่นหรือลบออกจากแผน (หน้าหลัก → ร้านค้าที่ต้องส่ง) ก่อน');
-  }
-}
-
 /** Vehicles with history are deactivated instead of deleted, so reports keep their plate. */
 export async function deleteVehicle({ env, actor, params }: Ctx) {
   requireRole(actor, 'admin');
   const id = decodeURIComponent(params[0]);
   const v = await env.DB.prepare(`SELECT id, plate FROM vehicles WHERE id = ?1`).bind(id).first<{ id: string; plate: string }>();
   if (!v) throw notFound('ไม่พบรถคันนี้');
-  await assertNoOpenDeliveries(env, id, v.plate);
-  // past delivery plans count as history too (the vehicle is switched off instead of deleted)
   const used = await env.DB.prepare(
     `SELECT EXISTS (SELECT 1 FROM vehicle_inspections WHERE vehicle_id = ?1)
          OR EXISTS (SELECT 1 FROM ppe_inspections WHERE vehicle_id = ?1)
-         OR EXISTS (SELECT 1 FROM trip_activities WHERE vehicle_id = ?1)
-         OR EXISTS (SELECT 1 FROM delivery_plan WHERE vehicle_id = ?1) AS used`,
+         OR EXISTS (SELECT 1 FROM trip_activities WHERE vehicle_id = ?1) AS used`,
   ).bind(id).first<{ used: number }>();
   if (used?.used) {
     await env.DB.batch([
@@ -326,7 +309,7 @@ function vehOut(r: Row) {
     pass_count: r.pass_count, fail_count: r.fail_count, na_count: r.na_count, filled_count: r.filled_count,
     photo_count: r.photo_count, overall_result: r.overall_result, photo_status: r.photo_status,
     completeness: r.completeness, declared_result: r.declared_result, result_mismatch: r.result_mismatch,
-    line_photo_sent: r.line_photo_sent, source: r.source,
+    source: r.source,
     approved_by: r.approved_by, approved_at: r.approved_at,
     created_by: r.created_by, updated_by: r.updated_by, created_at: r.created_at, updated_at: r.updated_at,
     created_by_name: r.created_by_name ?? null, updated_by_name: r.updated_by_name ?? null,
@@ -349,7 +332,7 @@ const userNameSql = (col: string) =>
   `(SELECT coalesce(nullif(u.display_name, ''), e.name, u.id) FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.id = ${col})`;
 
 /**
- * Vehicle checks for a day / month / range, with the same fields as v_vehicle_inspection_summary.
+ * Vehicle checks for a day / month / range.
  * D1 rows read: the view re-scans each check's 23 results ~10 times (+ every check item / photo slot per row);
  * here the results and photos are read ONCE and the counts are made in the Worker (≈ 25 rows per check, ~90% less).
  */
@@ -359,7 +342,7 @@ export async function listVehicleInspections({ env, url }: Ctx) {
   const ppeFirst = env.FEATURE_PPE_FIRST === '1';
   const { results: rows } = await env.DB.prepare(
     `SELECT vi.id, vi.inspect_date, vi.month, vi.inspect_time, vi.vehicle_id, v.plate, v.type AS vehicle_type, vi.mileage,
-            vi.dman_id, vi.helper1_id, vi.helper2_id, vi.declared_result, vi.line_photo_sent, vi.note, vi.source,
+            vi.dman_id, vi.helper1_id, vi.helper2_id, vi.declared_result, vi.note, vi.source,
             vi.approved_by, vi.approved_at, vi.created_by, vi.updated_by, vi.created_at, vi.updated_at,
             vi.rejected_at, vi.rejected_by, vi.reject_reason,
             ${userNameSql('vi.created_by')} AS created_by_name, ${userNameSql('vi.updated_by')} AS updated_by_name
@@ -417,7 +400,7 @@ export async function listVehicleInspections({ env, url }: Ctx) {
     const photoCount = Object.keys(photos).length;
     const photoMissing = activeSlots.filter((s) => photos[s] === undefined).length;
     const declared = r.declared_result as number | null;
-    // same rules as v_vehicle_inspection_summary (0002_views.sql)
+    // overall result rules: see cloudflare/README.md
     const out = vehOut({
       ...r,
       results: JSON.stringify(results), photos: JSON.stringify(photos),
@@ -677,7 +660,7 @@ function ppeOut(r: Row) {
 }
 
 /**
- * PPE sheets for a day / month / range, with the same fields as v_ppe_inspection_summary.
+ * PPE sheets for a day / month / range.
  * Results are read once and counted in the Worker (the view re-scans them 5× per sheet) — ~80% fewer D1 rows read.
  */
 export async function listPpeInspections({ env, url }: Ctx) {
@@ -715,7 +698,7 @@ export async function listPpeInspections({ env, url }: Ctx) {
     for (const x of list) results[x.c] = x.r;
     const missing = list.filter((x) => x.r === 2);
     const missingRequired = active.filter((c) => results[c] === undefined).length;
-    // same rules as v_ppe_inspection_summary (0002_views.sql)
+    // overall result rules: see cloudflare/README.md
     const missingItems = missing.filter((x) => order.has(x.c)).map((x) => x.c)
       .sort((a, b) => order.get(a)!.sort_order - order.get(b)!.sort_order || a.localeCompare(b));
     return ppeOut({
@@ -858,39 +841,31 @@ export async function deletePpeInspection({ env, actor, params }: Ctx) {
  * Approval (หัวหน้าเซ็น) — admin
  * ===================================================================== */
 
-function approval(table: 'vehicle_inspections' | 'ppe_inspections', approve: boolean) {
-  return async ({ env, actor, params }: Ctx) => {
-    requireRole(actor, 'admin');
-    const id = decodeURIComponent(params[0]);
-    const cur = await env.DB.prepare(`SELECT approved_at FROM ${table} WHERE id = ?1`).bind(id).first<{ approved_at: string | null }>();
-    if (!cur) throw notFound('ไม่พบบันทึกนี้');
-    if (approve === !!cur.approved_at) return json({ ok: true, approved: approve }); // already in that state
-    // a vehicle check's approval is final: it cannot be undone
-    if (!approve && table === 'vehicle_inspections') throw conflict('อนุมัติแล้ว ยกเลิกหรือแก้ไขการอนุมัติไม่ได้');
-    // switch FEATURE_PPE_FIRST: a vehicle check is approved only once the whole crew's PPE is saved that day
-    if (approve && table === 'vehicle_inspections' && env.FEATURE_PPE_FIRST === '1') {
-      const p = await env.DB.prepare(
-        `SELECT (CASE WHEN vi.helper1_id IS NULL THEN 1 ELSE 2 END + CASE WHEN vi.helper2_id IS NULL THEN 0 ELSE 1 END) AS crew,
-                (SELECT count(*) FROM ppe_inspections x WHERE x.inspect_date = vi.inspect_date
-                  AND x.employee_id IN (vi.dman_id, vi.helper1_id, vi.helper2_id)) AS done
-           FROM vehicle_inspections vi WHERE vi.id = ?1`,
-      ).bind(id).first<{ crew: number; done: number }>();
-      if (p && p.done < p.crew) throw conflict('ทีมนี้ยังตรวจ PPE ไม่ครบ');
-    }
-    // the admin is kept in approved_by + audit_log only: updated_by stays the staff member who saved it ("บันทึกโดย")
-    await env.DB.batch([
-      approve
-        ? env.DB.prepare(`UPDATE ${table} SET approved_by = ?2, approved_at = ${NOW_SQL}${
-            table === 'vehicle_inspections' ? `, rejected_at = NULL, rejected_by = NULL, reject_reason = ''` : ''} WHERE id = ?1`).bind(id, actor.id)
-        : env.DB.prepare(`UPDATE ${table} SET approved_by = NULL, approved_at = NULL WHERE id = ?1`).bind(id),
-      audit(env, actor, approve ? 'approve' : 'unapprove', table, id),
-    ]);
-    return json({ ok: true, approved: approve });
-  };
+/** Admin approves a vehicle check. Approval is final (trigger trg_vi_approval_final): there is no undo. */
+export async function approveVehicle({ env, actor, params }: Ctx) {
+  requireRole(actor, 'admin');
+  const id = decodeURIComponent(params[0]);
+  const cur = await env.DB.prepare(`SELECT approved_at FROM vehicle_inspections WHERE id = ?1`).bind(id).first<{ approved_at: string | null }>();
+  if (!cur) throw notFound('ไม่พบบันทึกนี้');
+  if (cur.approved_at) return json({ ok: true, approved: true }); // already approved
+  // switch FEATURE_PPE_FIRST: a vehicle check is approved only once the whole crew's PPE is saved that day
+  if (env.FEATURE_PPE_FIRST === '1') {
+    const p = await env.DB.prepare(
+      `SELECT (CASE WHEN vi.helper1_id IS NULL THEN 1 ELSE 2 END + CASE WHEN vi.helper2_id IS NULL THEN 0 ELSE 1 END) AS crew,
+              (SELECT count(*) FROM ppe_inspections x WHERE x.inspect_date = vi.inspect_date
+                AND x.employee_id IN (vi.dman_id, vi.helper1_id, vi.helper2_id)) AS done
+         FROM vehicle_inspections vi WHERE vi.id = ?1`,
+    ).bind(id).first<{ crew: number; done: number }>();
+    if (p && p.done < p.crew) throw conflict('ทีมนี้ยังตรวจ PPE ไม่ครบ');
+  }
+  // the admin is kept in approved_by + audit_log only: updated_by stays the staff member who saved it ("บันทึกโดย")
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE vehicle_inspections SET approved_by = ?2, approved_at = ${NOW_SQL},
+      rejected_at = NULL, rejected_by = NULL, reject_reason = '' WHERE id = ?1`).bind(id, actor.id),
+    audit(env, actor, 'approve', 'vehicle_inspections', id),
+  ]);
+  return json({ ok: true, approved: true });
 }
-export const approveVehicle = approval('vehicle_inspections', true);
-export const unapproveVehicle = approval('vehicle_inspections', false);
-export const approvePpe = approval('ppe_inspections', true);
 
 /**
  * Admin "ไม่อนุมัติ" a vehicle check, with a reason (required). Not possible once it is approved (approval is final).
@@ -928,7 +903,6 @@ export async function unrejectVehicle({ env, actor, params }: Ctx) {
   ]);
   return json({ ok: true, rejected: false });
 }
-export const unapprovePpe = approval('ppe_inspections', false);
 
 /* =====================================================================
  * Photos (R2)
@@ -1037,63 +1011,4 @@ export async function cleanupOrphanPhotos(env: Env): Promise<number> {
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
   return removed;
-}
-
-/* =====================================================================
- * Reports for Excel / Power BI (CSV or JSON)
- * ===================================================================== */
-
-const REPORTS: Record<string, { view: string; dateCol: string; order: string }> = {
-  'daily-summary': { view: 'v_daily_summary', dateCol: 'day', order: 'day' },
-  'daily-vehicle-status': { view: 'v_daily_vehicle_status', dateCol: 'day', order: 'day, plate' },
-  'daily-ppe-status': { view: 'v_daily_ppe_status', dateCol: 'day', order: 'day, employee_id' },
-  'employee-daily': { view: 'v_employee_daily_activity', dateCol: 'day', order: 'day, employee_id' },
-  'employee-monthly': { view: 'v_employee_monthly_summary', dateCol: '', order: 'month, employee_id' },
-  'vehicle-inspections': { view: 'v_vehicle_inspection_summary', dateCol: 'inspect_date', order: 'inspect_date, plate' },
-  'ppe-inspections': { view: 'v_ppe_inspection_summary', dateCol: 'inspect_date', order: 'inspect_date, employee_id' },
-  'vehicle-item-results': { view: 'v_vehicle_item_results', dateCol: 'inspect_date', order: 'inspect_date, plate, item_no' },
-  'ppe-item-results': { view: 'v_ppe_item_results', dateCol: 'inspect_date', order: 'inspect_date, employee_id, ppe_code' },
-  'mileage-check': { view: 'v_mileage_check', dateCol: 'inspect_date', order: 'plate, inspect_date' },
-  'trip-activities': { view: 'v_trip_activity_summary', dateCol: 'activity_date', order: 'activity_date, work_started_at, plate' },
-  'vehicle-days': { view: 'v_vehicle_day_summary', dateCol: '', order: 'date, plate' },
-};
-
-function csvCell(v: unknown): string {
-  const s = v === null || v === undefined ? '' : String(v);
-  return /[",\r\n]/.test(s) || /^[=+\-@]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-/** GET /api/reports/<name>(.csv|.json) — admin only (the reports hold every employee's data) */
-export async function getReport({ env, actor, url, params }: Ctx) {
-  requireRole(actor, 'admin');
-  const name = params[0];
-  const format = params[1] ?? 'json';
-  const rep = REPORTS[name];
-  if (!rep) throw notFound(`ไม่มีรายงาน ${name} (มี: ${Object.keys(REPORTS).join(', ')})`);
-  const month = url.searchParams.get('month');
-  let where = '';
-  const args: string[] = [];
-  if (month) {
-    if (!isMonth(month)) throw bad('พารามิเตอร์ month ไม่ถูกต้อง');
-    if (rep.dateCol) {
-      const { from, to } = monthBounds(month);
-      where = `WHERE ${rep.dateCol} BETWEEN ?1 AND ?2`;
-      args.push(from, to);
-    } else {
-      where = 'WHERE month = ?1';
-      args.push(month);
-    }
-  }
-  const { results } = await env.DB.prepare(`SELECT * FROM ${rep.view} ${where} ORDER BY ${rep.order}`)
-    .bind(...args).all<Row>();
-  if (format === 'json') return json(results);
-  const cols = results.length ? Object.keys(results[0]) : [];
-  const body = '﻿' + [cols.join(','), ...results.map((r) => cols.map((c) => csvCell(r[c])).join(','))].join('\r\n');
-  return new Response(body, {
-    headers: {
-      'content-type': 'text/csv; charset=utf-8',
-      'content-disposition': `attachment; filename="${name}${month ? '-' + month : ''}.csv"`,
-      'cache-control': 'no-store',
-    },
-  });
 }

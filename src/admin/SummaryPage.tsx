@@ -5,7 +5,6 @@
  * A day still running has "จบงานแทน" (tap twice, switch returnMileage): the server ends it at the team's last saved time.
  * A row still waiting (รออนุมัติ) has "✓ อนุมัติ" (tap twice) in its สถานะ cell; ไม่อนุมัติ (needs a reason) stays on สถานะรถ.
  * Total / average hours per employee for any range: button "กดเพื่อดูชั่วโมงรวม" (HoursDialog).
- * The same per-day data is in the database view v_vehicle_day_summary.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -365,7 +364,7 @@ function ReportTable({ rows, from, to, onChanged }: { rows: Row[]; from: string;
   }
   async function approve(r: Row) {
     setBusy(r.id);
-    try { await setVehicleApproval(r.id, true); toast(`อนุมัติรถ ${r.plate} แล้ว`); await onChanged(); }
+    try { await setVehicleApproval(r.id); toast(`อนุมัติรถ ${r.plate} แล้ว`); await onChanged(); }
     catch (e) { toast('ไม่สำเร็จ: ' + errMsg(e)); }
     finally { setBusy(''); }
   }

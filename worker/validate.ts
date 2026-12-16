@@ -24,12 +24,6 @@ export function reqDate(v: unknown, label = 'วันที่'): string {
 }
 
 /** Inspection dates may not be in the future (Thai time). */
-export function inspectDate(v: unknown): string {
-  const d = reqDate(v, 'วันที่ตรวจ');
-  if (d > todayTH()) throw bad('วันที่ตรวจต้องไม่เป็นวันในอนาคต');
-  return d;
-}
-
 export function isMonth(s: unknown): s is string {
   return typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 }
@@ -41,14 +35,6 @@ export function monthBounds(month: string) {
 }
 
 /** HH:MM or HH:MM:SS, or empty → null. Stored as HH:MM:SS. */
-export function optTime(v: unknown): string | null {
-  if (v === undefined || v === null || v === '') return null;
-  if (typeof v !== 'string') throw bad('เวลาตรวจไม่ถูกต้อง');
-  const m = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(v);
-  if (!m) throw bad('เวลาตรวจไม่ถูกต้อง (ต้องเป็น ชม:นาที)');
-  return `${m[1]}:${m[2]}:${m[3] ?? '00'}`;
-}
-
 export function str(v: unknown, label: string, max: number, opts: { required?: boolean } = {}): string {
   if (v === undefined || v === null) v = '';
   if (typeof v !== 'string') throw bad(`${label}ไม่ถูกต้อง`);
@@ -88,11 +74,6 @@ export function optMileage(v: unknown): number | null {
 
 export function plate(v: unknown): string {
   return str(v, 'ทะเบียนรถ', 20, { required: true });
-}
-
-export function optPlate(v: unknown): string | null {
-  const s = str(v, 'ทะเบียนรถ', 20);
-  return s || null;
 }
 
 export function obj(v: unknown, label: string): Record<string, unknown> {

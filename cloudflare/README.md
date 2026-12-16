@@ -48,7 +48,7 @@ erDiagram
 Excel เก็บแบบ **กว้าง** (1 แถวมี 23 คอลัมน์ผล) แต่ในฐานข้อมูลเก็บแบบ **หัว + รายละเอียด** (ผล 1 ข้อ = 1 แถว) เพราะ:
 - เพิ่มหรือปิดรายการตรวจได้โดยไม่ต้องแก้โครงสร้างตาราง
 - แยก "ยังไม่กรอก" (ไม่มีแถว) ออกจาก "ไม่ผ่าน" (มีแถว result = 2) ได้ชัดเจน ตรงกับกติกาในชีต วิธีใช้
-- view `v_vehicle_inspection_summary` จะคืนค่าเป็น 1 แถวต่อใบเหมือนชีต DATA รถ ให้อยู่แล้ว
+- Worker รวมเป็น 1 แถวต่อใบ (เหมือนชีต DATA รถ) ตอนส่งให้หน้าเว็บ
 
 ---
 
@@ -76,7 +76,7 @@ Excel เก็บแบบ **กว้าง** (1 แถวมี 23 คอล�
 | `plate_key` | generated column ที่ตัด ช่องว่าง/`-`/`.` ออก และเป็น UNIQUE เพื่อกัน "70-1234" กับ "70 1234" ซ้ำกัน |
 | `type`, `active`, `active_from`, `active_to` | เหมือนกับ employees |
 
-**`check_items`** (23 ข้อ) · **`ppe_items`** (4 ชิ้น) · **`photo_slots`** (6 ช่อง) · **`result_codes`** · **`employee_roles`** · **`non_working_days`** (วันหยุด ไม่นับเป็น "ยังไม่ตรวจ")
+**`check_items`** (23 ข้อ) · **`ppe_items`** (4 ชิ้น) · **`photo_slots`** (6 ช่อง) · **`employee_roles`**
 
 ### 2.2 ใบตรวจรถ: `vehicle_inspections` ← ชีต DATA รถ (1 แถว = รถ 1 คัน / 1 วัน)
 | คอลัมน์ | กติกา | Excel |
@@ -88,7 +88,6 @@ Excel เก็บแบบ **กว้าง** (1 แถวมี 23 คอล�
 | `mileage` | 0–9,999,999 | F เลขไมล์ |
 | `dman_id`, `helper1_id`, `helper2_id` | FK; ทั้งสามคนต้องไม่ซ้ำกัน; จะมี helper2 ได้ต้องมี helper1 ก่อน | C รหัส D-Man (D ชื่อ = join) |
 | `declared_result` | 1/2 หรือ NULL — ผลที่ D-Man ติ๊กบนกระดาษ | I ผลตรวจ 1/2 |
-| `line_photo_sent` | 1/2 หรือ NULL | H ส่งภาพ LINE 1/2 |
 | `note` | | J ข้อบกพร่อง/หมายเหตุ |
 | `source` | `app` / `paper` / `import` | แยกข้อมูลที่คีย์จากกระดาษ |
 | `approved_by`, `approved_at` | ต้องมีทั้งคู่หรือไม่มีทั้งคู่ | PRINT "ลงชื่อหัวหน้า" |
@@ -139,19 +138,11 @@ Worker ต้องตรวจเอง (เพราะ SQLite ใช้ `date
 
 ---
 
-## 4. View สำหรับหน้าเว็บและรายงาน
+## 4. View
 
-| View | 1 แถว = | เทียบกับ Excel |
-|---|---|---|
-| `v_vehicle_inspection_summary` | ใบตรวจรถ | DATA รถ ทั้งแถว รวมคอลัมน์สูตร AH:AL |
-| `v_ppe_inspection_summary` | ใบ PPE | DATA PPE รวมคอลัมน์สูตร L:O |
-| `v_vehicle_item_results`, `v_ppe_item_results` | ผล 1 ข้อ | ใช้ทำ Power BI / Looker Studio |
-| `v_daily_vehicle_status` | รถ × วัน (รวมคันที่ยังไม่ตรวจ) | — |
-| `v_daily_ppe_status` | คน × วัน (รวมคนที่ยังไม่ตรวจ) | — |
-| `v_daily_summary` | วัน | — |
-| `v_employee_daily_activity` | คน × วัน (เฉพาะวันที่มีข้อมูล) | ตาราง BI รายคน!A11:H |
-| `v_employee_monthly_summary` | คน × เดือน | BI รายคน!A7:H8 และ สรุปทั้งทีม |
-| `v_mileage_check` | ใบตรวจรถ | ใหม่: เตือนเมื่อเลขไมล์ลดลงจากครั้งก่อน |
+เหลือ view เดียวคือ `v_trip_activity_summary` (รายการ Time activities) · view รายงานสำหรับ Excel / Power BI
+และตารางแผนส่งร้านแบบเดิม (`stores`, `delivery_plan`, `delivery_bills`, `store_visits`) ลบไปแล้วใน migration 0040
+ผลรวมของใบตรวจรถ / ใบ PPE คำนวณใน Worker (`worker/routes.ts`) ตามกติกาด้านล่าง
 
 **ผลรวมของรถ (`overall_result`)** ทำตามชีต วิธีใช้ ที่ระบุว่า "ช่องว่าง = ยังไม่ตรวจ ไม่ถือว่าผ่าน":
 - `2` ไม่ผ่าน เมื่อมีข้อใดเป็น 2 **หรือ** D-Man ติ๊กไม่ผ่านบนกระดาษ (ถ้าขัดกันให้ถือว่าไม่ผ่านไว้ก่อนเพื่อความปลอดภัย)
@@ -212,23 +203,27 @@ Worker ต้องตรวจเอง (เพราะ SQLite ใช้ `date
 | GET | `/api/vehicle-inspections?date=` หรือ `?month=` | user | ต้องระบุอย่างใดอย่างหนึ่ง |
 | POST | `/api/vehicle-inspections` | user | บันทึก/แก้ (มี `id` = แก้ใบนั้น, ไม่มี = upsert ตามวัน+รถ) |
 | DELETE | `/api/vehicle-inspections/:id` | user | ลบใบ + รูปใน R2 |
-| POST / DELETE | `/api/vehicle-inspections/:id/approval` | admin | อนุมัติ / ยกเลิกอนุมัติ |
+| POST | `/api/vehicle-inspections/:id/approval` | admin | อนุมัติ (ยกเลิกไม่ได้) |
 | GET | `/api/ppe-inspections?date=` หรือ `?month=` | user | |
 | POST | `/api/ppe-inspections` | user | บันทึกหลายคนพร้อมกัน (ทั้งชุดสำเร็จหรือไม่สำเร็จด้วยกัน) |
 | DELETE | `/api/ppe-inspections/:id` | user | |
-| POST / DELETE | `/api/ppe-inspections/:id/approval` | admin | |
 | GET | `/api/trip-activities?date=` หรือ `?month=` | user | บันทึกก่อนออกงาน + ประเภทพื้นที่ |
 | POST | `/api/trip-activities` | user | `{id?, date, time, plate, dman, areas: [code...], note}` — ต้องเลือกพื้นที่ ≥ 1 · 1 รถ/วัน (ไม่มี id = upsert ตามวัน+รถ) |
 | DELETE | `/api/trip-activities/:id` | user | ลบเที่ยวและประเภทพื้นที่ของเที่ยวนั้น |
 | POST | `/api/photos?date=YYYY-MM-DD` | user | body = ไฟล์รูป ≤ 5 MB, ตรวจชนิดจาก byte จริง (JPEG/PNG/WebP) |
 | GET | `/api/photos/<key>` | user | ส่งรูปจาก R2 (เบราว์เซอร์ถามใหม่ทุกครั้งผ่าน ETag → รูปที่ลบแล้วหายทันที) |
 | POST | `/api/photos/delete` | user | `{keys: [...]}` ลบเฉพาะรูปที่ **ไม่ได้** อยู่ในใบตรวจใด |
-| GET | `/api/reports/<ชื่อ>.csv` หรือ `.json` `?month=` | admin | สำหรับ Excel / Power BI (ดูรายชื่อด้านล่าง) |
 
-รายงาน: `daily-summary`, `daily-vehicle-status`, `daily-ppe-status`, `employee-daily`, `employee-monthly`,
-`vehicle-inspections`, `ppe-inspections`, `vehicle-item-results`, `ppe-item-results`, `mileage-check`,
-`trip-activities`, `trip-area-results`, `trip-area-monthly`
-(CSV มี BOM เปิดใน Excel ภาษาไทยไม่เพี้ยน และกัน formula injection แล้ว)
+### บอท LINE (`worker/line-bot.ts`)
+
+| Method | Path | ใครเรียก | ทำอะไร |
+|---|---|---|---|
+| POST | `/api/line/webhook` | เซิร์ฟเวอร์ LINE | ตรวจลายเซ็น `X-Line-Signature` แล้วตอบคำสั่งในกลุ่ม |
+
+- คำสั่ง: `/เช็ครถ` สรุปวันนี้ · `/รถ <ทะเบียน>` การ์ดรายคัน (ข้อความ ไม่มีรูป) · ต่อท้ายด้วย `เมื่อวาน` หรือ `วัน/เดือน` เพื่อดูวันอื่น · `/ไอดีกลุ่ม` บอกไอดีห้อง
+- ตอบเฉพาะกลุ่มที่อยู่ใน `LINE_GROUP_IDS` (คั่นด้วยจุลภาค) ห้องอื่นตอบแค่ `/ไอดีกลุ่ม`
+- 09:30 น. (cron `30 2 * * *`) ส่งสรุปตรวจรถ (แบบ /เช็ครถ) และ 20:00 น. (cron `0 13 * * *`) ส่งเวลาทำงาน (แบบ /เช็คงาน) เข้าทุกกลุ่มใน `LINE_GROUP_IDS` · การตอบคำสั่งไม่เสียโควตา ส่วนการส่งเองใช้โควตาข้อความของ LINE OA
+- ปิดอยู่ (404) จนกว่าจะตั้ง secret `LINE_CHANNEL_SECRET` และ `LINE_CHANNEL_ACCESS_TOKEN` · อ่านข้อมูลอย่างเดียว ไม่เขียน D1
 
 ### กติกาที่ API บังคับเพิ่มจากฐานข้อมูล
 - วันที่ตรวจต้องไม่อยู่ในอนาคต (เวลาไทย) · ทะเบียนเทียบแบบไม่สนช่องว่าง/ขีด/จุด (`70 1234` = `70-1234`)

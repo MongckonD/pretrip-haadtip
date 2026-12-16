@@ -13,8 +13,6 @@ export interface Vehicle { id: string; plate: string; type: string; active: bool
 export interface CheckItem { item_no: number; name: string; hint: string; active: boolean }
 export interface PpeItem { code: string; name: string; sort_order: number; active: boolean }
 export interface PhotoSlot { code: string; name: string; sort_order: number }
-/** ประเภทพื้นที่ (ตาราง area_types) */
-export interface AreaType { code: string; name: string; description: string; sort_order: number; active: boolean }
 
 export interface Master {
   employees: Employee[];
@@ -25,10 +23,9 @@ export interface Master {
   /** ตำแหน่งที่เลือกได้ (ตาราง employee_roles) */
   roles: string[];
   /** ประเภทพื้นที่สำหรับ Time activities */
-  areaTypes: AreaType[];
 }
 
-/** Row of v_vehicle_inspection_summary */
+/** A vehicle check as the Worker sends it (GET /api/vehicle-inspections) */
 export interface VehicleInspection {
   id: string;
   inspect_date: string;
@@ -72,7 +69,7 @@ export interface VehicleInspection {
   ret?: ReturnMileage | null;
 }
 
-/** Row of v_ppe_inspection_summary */
+/** A PPE sheet as the Worker sends it (GET /api/ppe-inspections) */
 export interface PpeInspection {
   id: string;
   inspect_date: string;
@@ -122,7 +119,6 @@ export interface TripActivity {
   vehicle_inspection_id: string | null;
   /** มีใบตรวจรถของวันเดียวกันแล้ว */
   inspected: boolean;
-  area_codes: string[];
   /** work clock (UTC ISO timestamps set by the server); minutes once ended */
   work_started_at: string;
   work_ended_at?: string | null;
@@ -141,53 +137,6 @@ export interface PpeForm {
 
 /** which records to list: one day, one month, or a date range (from–to, inclusive) */
 export interface ListOpts { date?: string; month?: string; from?: string; to?: string }
-
-/* ---------- ร้านค้าที่ต้องส่ง (delivery plan, feature switch storeDelivery) ---------- */
-export interface DeliveryBill { bill_no: string; cases: number | null }
-/**
- * the delivery status of a store today (store timer, table store_visits): times are stamped by the server.
- * open = being delivered (ended_at empty) or the truck left but the finish form is not saved yet (ended_at set)
- */
-export interface StoreVisitStatus {
-  id: string; status: 'open' | 'done' | 'failed'; started_at: string | null; ended_at: string | null;
-  cases: number | null; skus: number | null; distance_m: number | null; method: 'trolley' | 'carry' | 'both' | null;
-  note: string; /** who pressed it */ by: string;
-}
-/** admin report "เวลาส่งสินค้าที่ร้าน": 1 row per store of the plan per day (database view v_store_visit_summary) */
-export interface StoreVisitReportRow {
-  plan_id: string; plan_date: string; plate: string; sort_order: number; sap_code: string; store_name: string; store_type: string;
-  bills: number; plan_cases: number | null;
-  status: 'done' | 'failed' | 'open' | 'none'; started_at: string | null; ended_at: string | null;
-  /** time at the store (server times), delivered stores only */
-  seconds: number | null;
-  cases: number | null; skus: number | null; distance_m: number | null; move_method: 'trolley' | 'carry' | 'both' | null;
-  note: string; by_name: string | null; dman_name: string | null;
-}
-/** what the finish form saves */
-export interface StoreVisitSave { cases: number; skus?: number | null; distance_m?: number | null; method?: 'trolley' | 'carry' | 'both' | null }
-/** one store on one day (one vehicle only); cases = the sum of its bills; visit = its status (store timer switch only) */
-export interface DeliveryStop {
-  id: string; plate: string; code: string; name: string; type: string; address: string;
-  bills: DeliveryBill[]; cases: number | null;
-  visit?: StoreVisitStatus | null;
-}
-/** a row of the SAP file as the browser read it; date = delivery date YYYY-MM-DD ('' = the date chosen on the page) */
-export interface DeliveryRowIn { line: number; date: string; plate: string; code: string; name: string; type: string; address: string; cases: string; bill: string }
-export interface DeliveryImportStop {
-  date: string; lines: number[]; plate: string; code: string; name: string; type: string; address: string; bills: DeliveryBill[];
-  /** append: the store is already on this vehicle that day (only new bills are added) */
-  existing: boolean;
-  new_store: boolean;
-}
-export interface DeliveryImportResult {
-  stops: DeliveryImportStop[]; errors: string[]; notes: string[];
-  summary: {
-    stores: number; vehicles: number; bills: number; cases: number; new_stores: number; already: number;
-    /** per delivery date in the file */
-    dates: { date: string; stores: number; vehicles: number; bills: number; cases: number }[];
-  };
-}
-export interface DeliveryAddIn { date: string; plate: string; code: string; name: string; type: string; cases: string; bill: string }
 
 /** ส่งมอบเงินที่สาขา: the time stamp of a work day (server time) */
 export interface MoneyHandover { handed_at: string; time: string; by: string }

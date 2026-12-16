@@ -1,13 +1,10 @@
 /**
- * Time activities, two sub-tabs in the menu (/time-activities/work · /time-activities/store):
- *   บันทึกเวลาการทำงาน — the work clock of today's vehicle team:
- *     1. vehicle / D-Man (from today's vehicle check) and "เริ่มการทำงาน" — the press is the start time
- *     2. end of the day: live timer and "จบงาน / หยุดเวลาทำงาน"
- *   บันทึกเวลาส่งสินค้า — store-visit timer (Time & Motion, A/B/C/D activities), separate from the work clock;
- *     trial version: data stays in this browser per account until the database design is agreed (components/StoreVisits.tsx)
+ * Time activities → บันทึกเวลาการทำงาน (/time-activities/work): the work clock of today's vehicle team:
+ *   1. vehicle / D-Man (from today's vehicle check) and "เริ่มการทำงาน" — the press is the start time
+ *   2. end of the day: live timer and "จบงาน / หยุดเวลาทำงาน"
  * Start and end are stamped by the server (trip_activities.work_started_at / work_ended_at), one record per vehicle per day.
  */
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ConfirmButton } from '../components/ConfirmButton';
 import { BranchArrival, MoneyHandover } from '../components/MoneyHandover';
 import { ReturnMileage } from '../components/ReturnMileage';
@@ -17,12 +14,9 @@ import { ReadOnlyField, thaiDay, useNow } from '../components/Fields';
 import { useMaster } from '../components/MasterContext';
 import { CheckPicker, NoCheckYet, useTodayChecks } from '../components/TodayChecks';
 import { useToast } from '../components/Toast';
-import { deleteTripActivity, devResetStoreVisits, endWork, listTripActivities, startWork } from '../lib/api';
+import { deleteTripActivity, endWork, listTripActivities, startWork } from '../lib/api';
 import type { TripActivity } from '../lib/types';
 import { errMsg, today } from '../lib/utils';
-
-// store-delivery timer: loaded only when that (feature-switched) sub-tab is opened, so version 1 does not ship it
-const StoreVisits = lazy(() => import('../components/StoreVisits').then((m) => ({ default: m.StoreVisits })));
 
 const pad = (n: number) => String(n).padStart(2, '0');
 /** 3725 s → "01:02:05" */
@@ -40,7 +34,7 @@ function useTick(on: boolean) {
   }, [on]);
 }
 
-export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; goVehicle?: () => void }) {
+export function TimeActivitiesPage({ goVehicle }: { goVehicle?: () => void }) {
   const { nameOf } = useMaster();
   const toast = useToast();
 
@@ -56,15 +50,14 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
     try { setRecords(await listTripActivities({ date: day })); }
     catch (e) { toast('โหลดข้อมูลไม่สำเร็จ: ' + errMsg(e)); }
   }, [day, toast]);
-  // the store tab does not use the work record: skip the read there (saves D1 rows)
-  useEffect(() => { if (sub === 'work') reload(); }, [reload, sub]);
+  useEffect(() => { reload(); }, [reload]);
 
   // today's work record of the selected vehicle (exists once "เริ่มการทำงาน" was pressed)
   const trip = check ? records.find((r) => r.plate === check.plate) : undefined;
   const running = !!trip && !trip.work_ended_at;
   // the running clock is shown only in the old layout (workStamp: time stamps only, no ticking)
   useTick(running && !FEATURES.workStamp);
-  // store timer: the server refuses "จบงาน" while a store is still being delivered — its message stays on screen
+  // store timer: the server refuses "จบงาน" while a store timer still runs — its message stays on screen
   const [endBlocked, setEndBlocked] = useState('');
   // เลขไมล์กลับถึงสาขา saved? (switch returnMileage: needed before "จบงาน")
   const [hasMileage, setHasMileage] = useState(false);
@@ -86,7 +79,7 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
     try { await endWork(trip.id); toast('จบงานแล้ว บันทึกเวลาทำงานเรียบร้อย'); await reload(); }
     catch (e) {
       const m = errMsg(e);
-      if (m.includes('ไม่เสร็จ') || m.includes('กำลังส่ง')) setEndBlocked(m);
+      if (m.includes('จับเวลาร้าน')) setEndBlocked(m);
       toast('จบงานไม่สำเร็จ: ' + m);
     }
     finally { setBusy(false); }
@@ -96,8 +89,7 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
   async function clearWork() {
     if (!trip) return;
     setBusy(true);
-    // the store statuses of the day go first (a work record with store statuses cannot be deleted)
-    try { await devResetStoreVisits(trip.plate).catch(() => undefined); await deleteTripActivity(trip.id); toast('ล้างเวลาแล้ว กด "เริ่มการทำงาน" ใหม่ได้'); await reload(); }
+    try { await deleteTripActivity(trip.id); toast('ล้างเวลาแล้ว กด "เริ่มการทำงาน" ใหม่ได้'); await reload(); }
     catch (e) { toast('ล้างเวลาไม่สำเร็จ: ' + errMsg(e)); }
     finally { setBusy(false); }
   }
@@ -109,13 +101,6 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
 
   return (
     <>
-      {sub === 'store' ? (
-        <section className="panel">
-          <h2>ร้านค้า · จับเวลาส่งสินค้า</h2>
-          <CheckPicker checks={checks} selId={selId} onPick={setSelId} />
-          {check && <Suspense fallback={<div className="empty">กำลังโหลด…</div>}><StoreVisits plate={check.plate} /></Suspense>}
-        </section>
-      ) : (<>
       {/* box 1: vehicle + D-Man, and the start of work */}
       <section className="panel">
         <div className="row spread head-row">
@@ -154,7 +139,7 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
             )}
             {endBlocked && (
               <div className="st-locked" role="alert">
-                <span><b>ยังจบงานไม่ได้</b> {endBlocked} (ที่หน้า "{FEATURES.storeLog ? 'บันทึกเวลาร้านค้า' : 'ร้านค้าที่ต้องส่ง'}")</span>
+                <span><b>ยังจบงานไม่ได้</b> {endBlocked} (ที่หน้า "บันทึกเวลาร้านค้า")</span>
               </div>
             )}
           </>
@@ -196,7 +181,7 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
             )}
             {endBlocked && (
               <div className="st-locked" role="alert">
-                <span><b>ยังจบงานไม่ได้</b> {endBlocked} (ที่หน้า "{FEATURES.storeLog ? 'บันทึกเวลาร้านค้า' : 'ร้านค้าที่ต้องส่ง'}")</span>
+                <span><b>ยังจบงานไม่ได้</b> {endBlocked} (ที่หน้า "บันทึกเวลาร้านค้า")</span>
               </div>
             )}
             {/* tap twice (never a pop-up: some browsers block them and answer "no" silently) */}
@@ -216,7 +201,6 @@ export function TimeActivitiesPage({ sub, goVehicle }: { sub: 'work' | 'store'; 
       {FEATURES.moneyHandover && FEATURES.branchArrival && <BranchArrival trip={trip} />}
       {FEATURES.returnMileage && <ReturnMileage key={trip?.id ?? 'none'} trip={trip} onChange={setHasMileage} />}
       {FEATURES.moneyHandover && <MoneyHandover trip={trip} />}
-      </>)}
     </>
   );
 }

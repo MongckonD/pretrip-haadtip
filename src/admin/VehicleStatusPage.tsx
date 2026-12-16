@@ -152,7 +152,7 @@ export function VehicleStatusPage() {
     finally { setBusy(''); }
   }
   function approve(c: VehicleInspection) {
-    void run(c.id, () => setVehicleApproval(c.id, true), `อนุมัติรถ ${c.plate} แล้ว`);
+    void run(c.id, () => setVehicleApproval(c.id), `อนุมัติรถ ${c.plate} แล้ว`);
   }
   const reject = (c: VehicleInspection, reason: string) =>
     run(c.id, () => setVehicleRejection(c.id, reason), `ไม่อนุมัติรถ ${c.plate} แล้ว`);
@@ -163,7 +163,7 @@ export function VehicleStatusPage() {
     if (!cleanPending.length) return;
     setBusy('all');
     let ok = 0;
-    for (const r of cleanPending) { try { await setVehicleApproval(r.check!.id, true); ok++; } catch { /* reported below */ } }
+    for (const r of cleanPending) { try { await setVehicleApproval(r.check!.id); ok++; } catch { /* reported below */ } }
     toast(ok === cleanPending.length ? `อนุมัติแล้ว ${ok} คัน` : `อนุมัติได้ ${ok} จาก ${cleanPending.length} คัน`);
     setBusy('');
     await load();
