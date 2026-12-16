@@ -7,8 +7,6 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import { RefreshButton } from '../components/RefreshButton';
 import { FEATURES } from '../lib/features';
 import { today } from '../lib/utils';
-import { useMaster } from '../components/MasterContext';
-import { BranchOverview } from './BranchOverview';
 
 // ข้อมูลเวลาร้านค้า — from the staff page "บันทึกเวลาร้านค้า" + "ส่งมอบเงินที่สาขา" (loaded only when its switch is on)
 const StoreLog = lazy(() => import('./StoreLog').then((m) => ({ default: m.StoreLog })));
@@ -18,7 +16,6 @@ const hhmm = (d: Date) => d.toLocaleTimeString('th-TH', { hour: '2-digit', minut
 
 export function AdminHomePage({ go }: { go: (tab: string) => void }) {
   // always today (other days: the date box of each section)
-  const master = useMaster();
   const [date] = useState(today());
   // bumping it reloads the store times (refresh button / every 2 minutes on today)
   const [refreshKey, setRefreshKey] = useState(0);
@@ -44,7 +41,6 @@ export function AdminHomePage({ go }: { go: (tab: string) => void }) {
       </section>
 
       {/* admin กลาง looking at every branch: one line per branch for the day */}
-      {master.central && <BranchOverview refreshKey={refreshKey} />}
 
       {/* ข้อมูลเวลาร้านค้า (store log + money handover) */}
       {FEATURES.storeLog && (

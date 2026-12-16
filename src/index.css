@@ -1130,13 +1130,3 @@ tr.pick:hover td { background: var(--soft); }
 .imp-branch select { width: auto; max-width: 240px; }
 .cfg-row.br { padding-block: 5px; }
 .cfg-row.br input { padding-block: 6px; min-height: 0; height: 34px; }
-/* หน้าหลัก: ภาพรวมทุกสาขา (admin กลาง) */
-.bo-head { align-items: flex-start; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
-.bo-head input[type="date"] { width: auto; }
-.bo-idle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
-.bo-idle input { width: auto; }
-.bo-tbl td.num, .bo-tbl th.num { font-variant-numeric: tabular-nums; }
-.bo-tbl td.bo-pending { color: #9A6700; font-weight: 700; }
-.bo-tbl td.bo-rejected, .bo-tbl td.bo-failed { color: var(--fail); font-weight: 700; }
-.bo-tbl tfoot th { background: var(--soft); }
-.bo-scroll { overflow-x: auto; }
