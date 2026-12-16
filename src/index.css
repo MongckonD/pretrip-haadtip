@@ -1104,3 +1104,29 @@ tr.pick:hover td { background: var(--soft); }
 .slg-photo-btns .btn { justify-content: center; gap: 6px; padding: 12px 8px; }
 .slg-photo-btns small { color: var(--muted, #6b7280); font-weight: 400; }
 .rp-tbl .rp-end { color: var(--fail); border-color: #F3B8B8; }
+
+/* สาขา: the branch this account works in (page header) */
+.branch-tag { display: inline-block; margin-left: 8px; font-size: 12px; font-weight: 700; padding: 1px 9px; border-radius: 99px; background: var(--brand-soft); color: var(--brand); white-space: nowrap; vertical-align: 1px; }
+
+/* สาขา on the settings page (admin กลาง): branch column, list filter, move strip, branch box */
+.cfg-row.b { grid-template-columns: 76px minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) 108px; }
+.cfg-row.v.b { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto; }
+.cfg-head-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.branch-filter { width: auto; max-width: 230px; }
+.cfg-move { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px;
+  background: #FFF8E6; border-top: 1px solid #F2D48A; font-size: 13px; color: #7A5300; }
+.branch-box { grid-column: 1 / -1; }
+.cfg-row.br { grid-template-columns: 96px minmax(0, 1.6fr) 52px 70px 70px 108px; }
+.cfg-row.br .num { text-align: right; font-variant-numeric: tabular-nums; }
+.cfg-row.br-new { grid-template-columns: 120px minmax(0, 1fr) auto; }
+.branch-none { color: #9A6700; font-size: 12px; font-weight: 700; }
+.branch-warn { margin: 0; padding: 8px 12px; border-radius: 8px; background: #FFF8E6; border: 1px solid #F2D48A; color: #7A5300; font-size: 13px; }
+@media (max-width: 560px) {
+  .cfg-row.b, .cfg-row.v.b { grid-template-columns: 1fr 1fr; }
+  .cfg-row.br { grid-template-columns: 80px minmax(0, 1fr); }
+  .cfg-row.br .num { text-align: left; }
+}
+.imp-branch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--muted); margin: 0; }
+.imp-branch select { width: auto; max-width: 240px; }
+.cfg-row.br { padding-block: 5px; }
+.cfg-row.br input { padding-block: 6px; min-height: 0; height: 34px; }

@@ -6,7 +6,7 @@
  * Rows link to a branch by id, so changing its code or name never breaks anything.
  */
 import { requireRole } from './auth';
-import { branchSql, requireCentral } from './branch';
+import { branchSql, isCentral, requireCentral } from './branch';
 import { bad, json, notFound, readJson } from './http';
 import { audit, type Ctx } from './routes';
 import { bool, str } from './validate';
@@ -22,12 +22,29 @@ const name = (v: unknown) => {
   return n;
 };
 
+/**
+ * Branches with how many vehicles, employees and admins each has (switched-on ones; Settings → สาขา).
+ * One grouped read per table (not one per branch), so the cost stays at about one row per vehicle / employee / account.
+ * `unassigned` = rows still without a branch (admin กลาง only).
+ */
 export async function listBranches({ env, actor }: Ctx) {
   requireRole(actor, 'admin');
-  const { results } = await env.DB.prepare(
-    `SELECT id, code, name, sort_order, active FROM branches WHERE 1 = 1${branchSql(actor, 'id')} ORDER BY sort_order, id`,
-  ).all<{ id: number; code: string; name: string; sort_order: number; active: number }>();
-  return json(results.map((r) => ({ ...r, active: r.active === 1 })));
+  type N = { branch_id: number | null; n: number };
+  const [brs, vs, es, us] = await env.DB.batch([
+    env.DB.prepare(`SELECT id, code, name, sort_order, active FROM branches WHERE 1 = 1${branchSql(actor, 'id')} ORDER BY sort_order, id`),
+    env.DB.prepare(`SELECT branch_id, count(*) AS n FROM vehicles WHERE active = 1${branchSql(actor, 'branch_id')} GROUP BY branch_id`),
+    env.DB.prepare(`SELECT branch_id, count(*) AS n FROM employees WHERE active = 1 AND hidden = 0${branchSql(actor, 'branch_id')} GROUP BY branch_id`),
+    env.DB.prepare(`SELECT branch_id, count(*) AS n FROM users WHERE role = 'admin' AND active = 1${branchSql(actor, 'branch_id')} GROUP BY branch_id`),
+  ]);
+  const count = (rows: unknown[], id: number | null) => (rows as N[]).find((r) => r.branch_id === id)?.n ?? 0;
+  const rows = (brs.results as { id: number; code: string; name: string; sort_order: number; active: number }[]).map((r) => ({
+    ...r, active: r.active === 1,
+    vehicles: count(vs.results, r.id), employees: count(es.results, r.id), admins: count(us.results, r.id),
+  }));
+  return json({
+    rows,
+    unassigned: isCentral(actor) ? { vehicles: count(vs.results, null), employees: count(es.results, null) } : null,
+  });
 }
 
 export async function createBranch({ env, actor, req }: Ctx) {

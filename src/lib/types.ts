@@ -6,10 +6,14 @@ export type PpeResult = 1 | 2;
 /** id = internal key (EMP01; never shown) · code = company employee code (shown everywhere, used to sign in) */
 export interface Employee {
   id: string; name: string; role: string; active: boolean; code?: string;
+  /** สาขา (migration 0041): null = ยังไม่ระบุสาขา */
+  branch_id?: number | null;
   /** ซ่อน (migration 0033): kept for sign-in / old records, left out of lists and pickers */
   hidden?: boolean;
 }
-export interface Vehicle { id: string; plate: string; type: string; active: boolean }
+export interface Vehicle { id: string; plate: string; type: string; active: boolean; branch_id?: number | null }
+/** สาขา (GET /api/master: the ones this account may see / pick) */
+export interface Branch { id: number; code: string; name: string; active: boolean }
 export interface CheckItem { item_no: number; name: string; hint: string; active: boolean }
 export interface PpeItem { code: string; name: string; sort_order: number; active: boolean }
 export interface PhotoSlot { code: string; name: string; sort_order: number }
@@ -22,7 +26,12 @@ export interface Master {
   photoSlots: PhotoSlot[];
   /** ตำแหน่งที่เลือกได้ (ตาราง employee_roles) */
   roles: string[];
-  /** ประเภทพื้นที่สำหรับ Time activities */
+  /** สาขา: admin กลาง all · everyone else their own (none while not given one). Not in test mode. */
+  branches?: Branch[];
+  /** the account's branch (null = admin กลาง, or not given one yet) */
+  my_branch?: number | null;
+  /** admin กลาง: sees and manages every branch */
+  central?: boolean;
 }
 
 /** A vehicle check as the Worker sends it (GET /api/vehicle-inspections) */

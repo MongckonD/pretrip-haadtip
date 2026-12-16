@@ -11,24 +11,27 @@ import { ConfirmButton } from './ConfirmButton';
 import { useMaster } from './MasterContext';
 import { useToast } from './Toast';
 import { DownloadIcon } from './Icons';
+import { BRANCH_ALIASES } from './BranchesPanel';
 
-const HEAD = { plate: 'ทะเบียน', type: 'ประเภทรถ' } as const;
-const ALIASES: Record<'plate' | 'type', string[]> = {
+type F = 'plate' | 'type' | 'branch';
+const HEAD = { plate: 'ทะเบียน', type: 'ประเภทรถ', branch: 'สาขา' } as const;
+const ALIASES: Record<F, string[]> = {
   plate: ['ทะเบียน', 'ทะเบียนรถ', 'เลขทะเบียน', 'plate', 'plateno', 'licenseplate', 'registration', 'vehicleno', 'license'],
   type: ['ประเภทรถ', 'ประเภท', 'type', 'vehicletype', 'model'],
+  branch: BRANCH_ALIASES,
 };
 const key = (s: string) => s.toLowerCase().replace(/[\s._\-()/:]/g, '');
-function fieldOf(h: string): 'plate' | 'type' | null {
+function fieldOf(h: string): F | null {
   const k = key(h);
-  return (['plate', 'type'] as const).find((f) => ALIASES[f].some((a) => key(a) === k)) ?? null;
+  return (['plate', 'type', 'branch'] as const).find((f) => ALIASES[f].some((a) => key(a) === k)) ?? null;
 }
 const TXT: Record<VehImportOut['vehicle'], [string, string]> = {
   new: ['รถใหม่', 'p'], update: ['อัปเดต', 'w'], same: ['มีอยู่แล้ว', 'x'], error: ['มีปัญหา', 'f'],
 };
 type Step = 'idle' | 'checking' | 'checked' | 'importing' | 'done';
 
-export function ImportVehicles() {
-  const { reload } = useMaster();
+export function ImportVehicles({ branchId }: { branchId?: number | null }) {
+  const { reload, central, branchList } = useMaster();
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState<Step>('idle');
@@ -39,10 +42,11 @@ export function ImportVehicles() {
   const [error, setError] = useState('');
 
   function template() {
+    const br = (i: number) => (central ? [branchList[i]?.name ?? branchList[0]?.name ?? ''] : []);
     downloadText('vehicle-import-template.csv', toCsvBom([
-      [HEAD.plate, HEAD.type],
-      ['1กก 1234', '6 ล้อ'],
-      ['82-7541', '4 ล้อ'],
+      [HEAD.plate, HEAD.type, ...(central ? [HEAD.branch] : [])],
+      ['1กก 1234', '6 ล้อ', ...br(0)],
+      ['82-7541', '4 ล้อ', ...br(1)],
     ]), 'text/csv;charset=utf-8');
   }
 
@@ -56,12 +60,12 @@ export function ImportVehicles() {
       const list: VehImportIn[] = [];
       sheet.slice(h + 1).forEach((r, i) => {
         if (!r.some((c) => String(c ?? '').trim())) return;
-        const get = (f: 'plate' | 'type') => { const j = cols.indexOf(f); return j >= 0 ? String(r[j] ?? '').trim() : ''; };
-        list.push({ line: h + i + 2, plate: get('plate'), type: get('type') });
+        const get = (f: F) => { const j = cols.indexOf(f); return j >= 0 ? String(r[j] ?? '').trim() : ''; };
+        list.push({ line: h + i + 2, plate: get('plate'), type: get('type'), branch: get('branch') });
       });
       if (!list.length) throw new Error('ไฟล์ไม่มีแถวข้อมูลใต้หัวคอลัมน์');
       setRows(list);
-      setCheck(await importVehicles(list, false));
+      setCheck(await importVehicles(list, false, branchId));
       setStep('checked');
     } catch (e) {
       setError(errMsg(e)); setStep('idle');
@@ -76,7 +80,7 @@ export function ImportVehicles() {
     if (!good.length) return;
     setStep('importing'); setError('');
     try {
-      const res = await importVehicles(good, true);
+      const res = await importVehicles(good, true, branchId);
       setDone(res); setStep('done');
       await reload();
       toast(`นำเข้าทะเบียนรถแล้ว ${res.rows.filter((r) => !r.errors.length).length} แถว`);
@@ -101,6 +105,9 @@ export function ImportVehicles() {
               <tbody>
                 <tr><th>{HEAD.plate} *</th><td>มีอยู่แล้วจะอัปเดตคันเดิม</td></tr>
                 <tr><th>{HEAD.type}</th><td>เช่น 4 ล้อ, 6 ล้อ · เว้นว่าง = ใช้ประเภทเดิม</td></tr>
+                <tr><th>{HEAD.branch}</th><td>{central
+                  ? 'ชื่อหรือรหัสสาขา · เว้นว่าง = คันเดิมอยู่สาขาเดิม คันใหม่เข้าสาขาที่เลือกด้านบน · ใส่สาขาอื่น = ย้ายสาขา'
+                  : 'ไม่ต้องใส่ (ทุกแถวเข้าสาขาของคุณ)'}</td></tr>
               </tbody>
             </table>
           </details>
@@ -130,13 +137,14 @@ export function ImportVehicles() {
           )}
           <div className="imp-scroll">
             <table className="vs-tbl imp-tbl">
-              <thead><tr><th className="num">แถว</th><th>ทะเบียน</th><th>ประเภทรถ</th><th>ผล</th><th>รายละเอียด</th></tr></thead>
+              <thead><tr><th className="num">แถว</th><th>ทะเบียน</th><th>ประเภทรถ</th><th>สาขา</th><th>ผล</th><th>รายละเอียด</th></tr></thead>
               <tbody>
                 {shown.rows.map((r) => (
                   <tr key={r.line} className={r.errors.length ? 'imp-bad' : ''}>
                     <td className="num">{r.line}</td>
                     <td>{r.plate || '—'}</td>
                     <td className="note">{r.type || '—'}</td>
+                    <td className="note">{r.branch || 'ยังไม่ระบุ'}</td>
                     <td><span className={`pill ${TXT[r.vehicle][1]}`}>{TXT[r.vehicle][0]}</span></td>
                     <td className="imp-detail">{r.errors.length ? r.errors.join(' · ') : r.changes.join(' · ') || '—'}</td>
                   </tr>

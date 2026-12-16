@@ -202,7 +202,7 @@ Worker ต้องตรวจเอง (เพราะ SQLite ใช้ `date
 | PUT | `/api/users/:id` | admin | `{display_name, role, active, employee_id, unlock}` |
 | POST | `/api/users/:id/reset-password` | admin | ตั้งรหัสผ่านใหม่ (ใช้ได้ทันที, เครื่องอื่นของผู้ใช้นั้นหลุด) |
 | GET | `/api/master` | user | พนักงาน, รถ, 23 ข้อ, PPE, ช่องรูป, ตำแหน่ง, สาขา (`branches`, `my_branch`) — เฉพาะสาขาของผู้ใช้ |
-| GET | `/api/branches` | admin | สาขาที่เห็นได้ (admin สาขา: สาขาตัวเอง) |
+| GET | `/api/branches` | admin | `{rows, unassigned}` สาขาที่เห็นได้ (admin สาขา: สาขาตัวเอง) พร้อมจำนวนรถ / พนักงาน / ผู้ดูแลที่เปิดใช้งาน · `unassigned` = ที่ยังไม่ระบุสาขา (admin กลาง) |
 | POST | `/api/branches` | admin กลาง | เพิ่มสาขา `{code, name}` |
 | PUT | `/api/branches/:id` | admin กลาง | แก้ `{code, name, active}` เช่น ใส่รหัสสาขาจริง |
 | PUT | `/api/employees/:id` | admin | เพิ่ม/แก้พนักงาน `{name, role, active}` |

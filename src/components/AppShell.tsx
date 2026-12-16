@@ -198,7 +198,11 @@ export function AppShell({ me, onLogout, tabs, brandSub, banner }: ShellProps) {
           <div className="page-head">
             <div className="page-title">
               <h1>{current.title}</h1>
-              <span className="note">{new Date().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
+              <span className="note">
+                {new Date().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                {/* สาขา this account works in, so nobody wonders whose data they are looking at */}
+                {ctx?.branchLabel && <span className="branch-tag">{ctx.branchLabel}</span>}
+              </span>
             </div>
             {/* iPad: the icon rail has no room for the name, so who is signed in sits here */}
             {me && !isTestMode && (

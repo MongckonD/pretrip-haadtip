@@ -23,6 +23,10 @@ export interface Me {
   consented: boolean;
   /** has a current driver licence on file */
   has_license: boolean;
+  /** สาขา: admin = the branch they manage (null = admin กลาง) · staff = their employee's branch */
+  branch_id?: number | null;
+  /** admin กลาง (every branch) */
+  central?: boolean;
   /** client only: an admin working on the staff page (โหมดพนักงาน) — role is 'user' there */
   staffMode?: boolean;
 }
@@ -37,6 +41,8 @@ export interface AppUser {
   locked: boolean;
   last_login_at: string | null;
   created_at: string;
+  /** สาขา: admin = the branch it manages (null = admin กลาง) · staff = its employee's branch */
+  branch_id: number | null;
 }
 
 /** Fired when the server says the session is gone, so the app can show the login screen. */
@@ -97,10 +103,11 @@ export async function changePassword(current_password: string, new_password: str
 /* ---------- user administration (admin) ---------- */
 export const listUsers = () => call<AppUser[]>('GET', '/api/users');
 /** the account signs in with the linked employee's code; its internal id is made by the server */
-export async function createUser(u: { display_name: string; role: Role; employee_id: string; password: string }) {
+/** branch_id (admin only): the branch the admin manages, null = admin กลาง; left out = the employee's branch */
+export async function createUser(u: { display_name: string; role: Role; employee_id: string; password: string; branch_id?: number | null }) {
   await call('POST', '/api/users', u);
 }
-export async function updateUser(id: string, patch: Partial<{ display_name: string; role: Role; active: boolean; employee_id: string; unlock: boolean }>) {
+export async function updateUser(id: string, patch: Partial<{ display_name: string; role: Role; active: boolean; employee_id: string; unlock: boolean; branch_id: number | null }>) {
   await call('PUT', `/api/users/${encodeURIComponent(id)}`, patch);
 }
 export async function deleteUser(id: string) {
@@ -111,9 +118,11 @@ export async function resetUserPassword(id: string, password: string) {
 }
 
 /* ---------- import employees + accounts from a file (admin) ---------- */
-export interface ImportRowIn { line: number; code: string; name: string; role: string; access: string; account: string; password: string }
+export interface ImportRowIn { line: number; code: string; name: string; role: string; access: string; account: string; password: string; branch: string }
 export interface ImportRowOut {
   line: number; code: string; name: string; role: string; access: Role;
+  /** สาขา the row lands in ('' = ยังไม่ระบุสาขา) */
+  branch: string;
   employee: 'new' | 'update' | 'same' | 'error'; changes: string[];
   account: 'new' | 'exists' | 'skip' | 'error'; errors: string[]; temp_password?: string;
 }
@@ -122,25 +131,46 @@ export interface ImportResult {
   summary: { rows: number; errors: number; new_employees: number; updated_employees: number; new_accounts: number };
   chunk?: number;
 }
-/** commit = false: check only, nothing is written */
-export const importEmployees = (rows: ImportRowIn[], commit: boolean) =>
-  call<ImportResult>('POST', '/api/import/employees', { rows, commit });
+/**
+ * commit = false: check only, nothing is written.
+ * branch_id: where rows with an empty "สาขา" cell go (admin กลาง; null = ยังไม่ระบุสาขา) — admin สาขา always their own
+ */
+export const importEmployees = (rows: ImportRowIn[], commit: boolean, branch_id?: number | null) =>
+  call<ImportResult>('POST', '/api/import/employees', { rows, commit, ...(branch_id !== undefined ? { branch_id } : {}) });
 
-export interface VehImportIn { line: number; plate: string; type: string }
-export interface VehImportOut { line: number; plate: string; type: string; vehicle: 'new' | 'update' | 'same' | 'error'; changes: string[]; errors: string[] }
+export interface VehImportIn { line: number; plate: string; type: string; branch: string }
+export interface VehImportOut { line: number; plate: string; type: string; branch: string; vehicle: 'new' | 'update' | 'same' | 'error'; changes: string[]; errors: string[] }
 export interface VehImportResult { rows: VehImportOut[]; summary: { rows: number; errors: number; new_vehicles: number; updated_vehicles: number } }
 /** vehicles (ทะเบียน · ประเภทรถ); commit = false: check only */
-export const importVehicles = (rows: VehImportIn[], commit: boolean) =>
-  call<VehImportResult>('POST', '/api/import/vehicles', { rows, commit });
+export const importVehicles = (rows: VehImportIn[], commit: boolean, branch_id?: number | null) =>
+  call<VehImportResult>('POST', '/api/import/vehicles', { rows, commit, ...(branch_id !== undefined ? { branch_id } : {}) });
+
+/* ---------- สาขา (admin) ---------- */
+export interface BranchRow { id: number; code: string; name: string; sort_order: number; active: boolean; vehicles: number; employees: number; admins: number }
+export interface BranchList { rows: BranchRow[]; unassigned: { vehicles: number; employees: number } | null }
+export const listBranches = () => call<BranchList>('GET', '/api/branches');
+export async function createBranch(b: { code: string; name: string }) {
+  await call('POST', '/api/branches', b);
+}
+export async function updateBranch(id: number, patch: Partial<{ code: string; name: string; active: boolean }>) {
+  await call('PUT', `/api/branches/${id}`, patch);
+}
 
 /* ---------- master ---------- */
 export const loadMaster = () => call<Master>('GET', '/api/master');
 
 export async function upsertEmployee(e: Employee) {
-  await call('PUT', `/api/employees/${encodeURIComponent(e.id)}`, { name: e.name, role: e.role, active: e.active, ...(e.code !== undefined ? { code: e.code } : {}) });
+  await call('PUT', `/api/employees/${encodeURIComponent(e.id)}`, {
+    name: e.name, role: e.role, active: e.active, ...(e.code !== undefined ? { code: e.code } : {}),
+    // สาขา: left out = unchanged (admin สาขา: always their own)
+    ...(e.branch_id !== undefined ? { branch_id: e.branch_id } : {}),
+  });
 }
 export async function upsertVehicle(v: Partial<Vehicle> & { plate: string }) {
-  await call('PUT', '/api/vehicles', { id: v.id ?? null, plate: v.plate, type: v.type ?? '', active: v.active ?? true });
+  await call('PUT', '/api/vehicles', {
+    id: v.id ?? null, plate: v.plate, type: v.type ?? '', active: v.active ?? true,
+    ...(v.branch_id !== undefined ? { branch_id: v.branch_id } : {}),
+  });
 }
 export async function deleteVehicle(id: string) {
   await call('DELETE', `/api/vehicles/${encodeURIComponent(id)}`);

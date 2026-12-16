@@ -132,6 +132,7 @@ export async function getMaster({ env, actor }: Ctx) {
     branches: (branches.results as R[]).map((r) => b(r, 'active')),
     // null = every branch (admin กลาง)
     my_branch: isCentral(actor) ? null : actor.branch_id,
+    central: isCentral(actor),
   });
 }
 

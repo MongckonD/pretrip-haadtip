@@ -8,13 +8,34 @@ import { KeyIcon, AlertIcon, PersonAvatar } from './Icons';
 import { useMaster } from './MasterContext';
 import { useToast } from './Toast';
 
-const ROLES: Role[] = ['user', 'admin'];
 const PAGE = 10;
+
+/**
+ * สิทธิ์ + สาขา in one pick list: 'user' · 'central' (admin กลาง, every branch) · 'b:<id>' (admin of one branch).
+ * Staff accounts have no branch of their own: they follow their employee's branch.
+ */
+type Access = string;
+const accessOf = (u: { role: Role; branch_id: number | null }): Access => (u.role === 'user' ? 'user' : u.branch_id === null ? 'central' : `b:${u.branch_id}`);
+const fromAccess = (a: Access): { role: Role; branch_id?: number | null } =>
+  a === 'user' ? { role: 'user' } : a === 'central' ? { role: 'admin', branch_id: null } : { role: 'admin', branch_id: Number(a.slice(2)) };
 
 /** Admin-only: create users, change role, deactivate, unlock, set a new password. */
 export function UsersPanel() {
   const me = useMe();
-  const { employees } = useMaster();
+  const { employees, central, branchList, branchNameOf, my_branch } = useMaster();
+  /** the access choices this admin may give (admin สาขา: staff or admin of their own branch) */
+  const accessOptions = (cur?: Access) => {
+    const list: [Access, string][] = [['user', ROLE_LABEL.user]];
+    if (!branchList.length) list.push(['central', ROLE_LABEL.admin]); // no branch data (should not happen)
+    else if (central) {
+      list.push(['central', 'ผู้ดูแลระบบกลาง (ทุกสาขา)']);
+      for (const b of branchList) if (b.active || cur === `b:${b.id}`) list.push([`b:${b.id}`, `ผู้ดูแลระบบ สาขา${b.name}`]);
+    } else if (my_branch != null) list.push([`b:${my_branch}`, `ผู้ดูแลระบบ สาขา${branchNameOf(my_branch)}`]);
+    return list.map(([v, l]) => <option key={v} value={v}>{l}</option>);
+  };
+  /** role tag text: "ผู้ใช้" · "ผู้ดูแลกลาง" · "ผู้ดูแล หาดใหญ่" */
+  const roleText = (u: AppUser) => (u.role === 'user' || !branchList.length ? ROLE_LABEL[u.role]
+    : u.branch_id === null ? 'ผู้ดูแลกลาง' : `ผู้ดูแล ${branchNameOf(u.branch_id)}`);
   const toast = useToast();
   const [users, setUsers] = useState<AppUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,7 +44,7 @@ export function UsersPanel() {
   const [deleteFor, setDeleteFor] = useState<string | null>(null);
   const [deleteTyped, setDeleteTyped] = useState('');
   const [resetPw, setResetPw] = useState('');
-  const [form, setForm] = useState({ display_name: '', role: 'user' as Role, employee_id: '', password: '' });
+  const [form, setForm] = useState({ display_name: '', access: 'user' as Access, employee_id: '', password: '' });
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(0);
   /** the account whose details popup is open */
@@ -52,9 +73,10 @@ export function UsersPanel() {
     e.preventDefault();
     setBusy(true);
     try {
-      await createUser(form);
+      const { access, ...rest } = form;
+      await createUser({ ...rest, ...fromAccess(access) });
       toast(`เพิ่มบัญชีแล้ว · แจ้งรหัสพนักงาน ${codeOf(form.employee_id)} และรหัสผ่าน${form.password ? '' : ' 123456'} ให้เจ้าตัว`);
-      setForm({ display_name: '', role: 'user', employee_id: '', password: '' });
+      setForm({ display_name: '', access: 'user', employee_id: '', password: '' });
       setPage(0); // the new account is the newest: first page
       await reload();
     } catch (err) { toast('เพิ่มผู้ใช้ไม่สำเร็จ: ' + errMsg(err)); }
@@ -124,7 +146,7 @@ export function UsersPanel() {
                 <span className={`avatar person ${u.role === 'admin' ? 'admin' : ''}`} aria-hidden><PersonAvatar /></span>
                 <span className="user-row-name"><b>{nameOfAcc(u)}</b>{u.id === me?.id && <span className="note"> · คุณ</span>}</span>
                 <span className="mono user-row-code">{codeOf(u.employee_id) || '—'}</span>
-                <span className={`role-tag ${u.role}`}>{ROLE_LABEL[u.role]}</span>
+                <span className={`role-tag ${u.role}`}>{roleText(u)}</span>
                 <span className="user-row-state">
                   {!u.active ? <span className="pill x">ปิดอยู่</span>
                     : u.locked ? <span className="pill f">ถูกล็อก</span>
@@ -162,7 +184,7 @@ export function UsersPanel() {
                     <h2 className="flush">{nameOfAcc(u)}</h2>
                     <span className="note">{codeOf(u.employee_id) ? <>รหัสพนักงาน <span className="mono">{codeOf(u.employee_id)}</span></> : 'ยังไม่มีรหัสพนักงาน'}{u.id === me?.id && ' · คุณ'}</span>
                   </div>
-                  <span className={`role-tag ${u.role}`}>{ROLE_LABEL[u.role]}</span>
+                  <span className={`role-tag ${u.role}`}>{roleText(u)}</span>
                 </div>
                 <button type="button" className="btn ghost sm" onClick={() => setOpen(null)} aria-label="ปิด">✕ ปิด</button>
               </div>
@@ -185,13 +207,18 @@ export function UsersPanel() {
             ? <><b className="mono">{codeOf(u.employee_id)}</b> <span className="note">(รหัสพนักงาน)</span></>
             : <span className="note">ยังไม่มีรหัสพนักงาน</span>}</dd></div>
           <div><dt>พนักงาน</dt><dd>{u.employee_id ? employees.find((e) => e.id === u.employee_id)?.name || 'ยังไม่มีชื่อ' : '—'}</dd></div>
+          {branchList.length > 0 && (
+            <div><dt>สาขา</dt><dd>{u.role === 'admin' && u.branch_id === null ? 'ทุกสาขา (ผู้ดูแลกลาง)'
+              : u.branch_id === null ? 'ยังไม่ระบุสาขา' : `สาขา${branchNameOf(u.branch_id)}`}
+              {u.role === 'user' && <span className="note"> (ตามพนักงาน)</span>}</dd></div>
+          )}
           <div><dt>เข้าใช้ล่าสุด</dt><dd>{u.last_login_at ? new Date(u.last_login_at).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}</dd></div>
         </dl>
         <div className="user-ctrls">
           <label>สิทธิ์
-            <select aria-label={`สิทธิ์ของ ${nameOfAcc(u)}`} value={u.role}
-              onChange={(e) => run(() => updateUser(u.id, { role: e.target.value as Role }), 'เปลี่ยนสิทธิ์แล้ว')}>
-              {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+            <select aria-label={`สิทธิ์ของ ${nameOfAcc(u)}`} value={accessOf(u)}
+              onChange={(e) => run(() => updateUser(u.id, fromAccess(e.target.value)), 'เปลี่ยนสิทธิ์แล้ว')}>
+              {accessOptions(accessOf(u))}
             </select>
           </label>
           <label>ผูกกับพนักงาน
@@ -264,8 +291,8 @@ export function UsersPanel() {
             <input value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })} placeholder="ใช้ชื่อพนักงานถ้าเว้นว่าง" />
           </label>
           <label>สิทธิ์
-            <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
-              {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+            <select value={form.access} onChange={(e) => setForm({ ...form, access: e.target.value })}>
+              {accessOptions()}
             </select>
           </label>
           <label>รหัสผ่าน

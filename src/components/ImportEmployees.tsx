@@ -17,17 +17,20 @@ import { ConfirmButton } from './ConfirmButton';
 import { ImportVehicles } from './ImportVehicles';
 import { DownloadIcon, TableIcon } from './Icons';
 import { useMaster } from './MasterContext';
+import { BRANCH_ALIASES, BranchSelect } from './BranchesPanel';
 import { useToast } from './Toast';
 
-type Field = 'code' | 'name' | 'role' | 'access' | 'account' | 'password';
+type Field = 'code' | 'name' | 'role' | 'branch' | 'access' | 'account' | 'password';
 const HEAD: Record<Field, string> = {
-  code: 'รหัสพนักงาน', name: 'ชื่อ-นามสกุล', role: 'ตำแหน่ง', access: 'สิทธิ์', account: 'สร้างบัญชี', password: 'รหัสผ่านเริ่มต้น',
+  code: 'รหัสพนักงาน', name: 'ชื่อ-นามสกุล', role: 'ตำแหน่ง', branch: 'สาขา', access: 'สิทธิ์', account: 'สร้างบัญชี', password: 'รหัสผ่านเริ่มต้น',
 };
+
 /** header text → field (compared without spaces / punctuation, lower case) */
 const ALIASES: Record<Field, string[]> = {
   code: ['รหัสพนักงาน', 'รหัส', 'employeecode', 'empcode', 'employeeno', 'employeenumber', 'personnelnumber', 'persno', 'pernr', 'employeeid', 'staffid'],
   name: ['ชื่อนามสกุล', 'ชื่อ', 'ชื่อพนักงาน', 'name', 'fullname', 'employeename', 'nameofemployee'],
   role: ['ตำแหน่ง', 'position', 'role', 'job', 'jobtitle'],
+  branch: BRANCH_ALIASES,
   access: ['สิทธิ์', 'สิทธิ์การใช้งาน', 'สิทธิการใช้งาน', 'access', 'permission', 'userrole'],
   account: ['สร้างบัญชี', 'บัญชี', 'account', 'createaccount'],
   password: ['รหัสผ่านเริ่มต้น', 'รหัสผ่าน', 'password', 'initialpassword'],
@@ -42,7 +45,10 @@ type Step = 'idle' | 'checking' | 'checked' | 'importing' | 'done';
 
 /** The import box in Settings: one place, two kinds of file — employees (+ accounts) or vehicles. */
 export function ImportBox() {
+  const { central, branchLabel } = useMaster();
   const [kind, setKind] = useState<'emp' | 'veh'>('emp');
+  // สาขา for rows whose "สาขา" cell is empty (admin กลาง picks; admin สาขา: always their own)
+  const [def, setDef] = useState<number | null>(null);
   return (
     <section className="panel cfg-box imp-box">
       <CfgHead icon={<TableIcon />} title="นำเข้าข้อมูลจากไฟล์"
@@ -51,13 +57,20 @@ export function ImportBox() {
         <button type="button" role="tab" aria-selected={kind === 'emp'} onClick={() => setKind('emp')}>พนักงาน + บัญชีเข้าสู่ระบบ</button>
         <button type="button" role="tab" aria-selected={kind === 'veh'} onClick={() => setKind('veh')}>ทะเบียนรถ</button>
       </div>
-      {kind === 'emp' ? <ImportEmployees /> : <ImportVehicles />}
+      {!isTestMode && (central ? (
+        <label className="imp-branch">แถวที่ไม่ได้ใส่สาขาในไฟล์ (รายการใหม่) เข้า
+          <BranchSelect label="สาขาของแถวที่ไม่ได้ใส่สาขา" value={def} onChange={setDef} />
+        </label>
+      ) : branchLabel && <p className="note imp-branch">ทุกแถวเข้า{branchLabel}</p>)}
+      {/* a new default branch starts the file over (the check shown was made with the old one) */}
+      {kind === 'emp' ? <ImportEmployees key={`e${def}`} branchId={central ? def : undefined} />
+        : <ImportVehicles key={`v${def}`} branchId={central ? def : undefined} />}
     </section>
   );
 }
 
-export function ImportEmployees() {
-  const { roles, reload } = useMaster();
+export function ImportEmployees({ branchId }: { branchId?: number | null }) {
+  const { roles, reload, central, branchList } = useMaster();
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState<Step>('idle');
@@ -69,10 +82,12 @@ export function ImportEmployees() {
   const [error, setError] = useState('');
 
   function template() {
+    // admin กลาง: one file for every branch, so the template has the "สาขา" column
+    const br = (i: number) => (central ? [branchList[i]?.name ?? branchList[0]?.name ?? ''] : []);
     downloadText('employee-import-template.csv', toCsvBom([
-      [HEAD.code, HEAD.name, HEAD.role],
-      ['650123', 'สมชาย ใจดี', roles[0] ?? ''],
-      ['650124', 'สมหญิง รักงาน', roles[1] ?? roles[0] ?? ''],
+      [HEAD.code, HEAD.name, HEAD.role, ...(central ? [HEAD.branch] : [])],
+      ['650123', 'สมชาย ใจดี', roles[0] ?? '', ...br(0)],
+      ['650124', 'สมหญิง รักงาน', roles[1] ?? roles[0] ?? '', ...br(1)],
     ]), 'text/csv;charset=utf-8');
   }
 
@@ -88,11 +103,11 @@ export function ImportEmployees() {
       sheet.slice(h + 1).forEach((r, i) => {
         if (!r.some((c) => String(c ?? '').trim())) return; // empty row
         const get = (f: Field) => { const j = cols.indexOf(f); return j >= 0 ? String(r[j] ?? '').trim() : ''; };
-        list.push({ line: h + i + 2, code: get('code'), name: get('name'), role: get('role'), access: get('access'), account: get('account'), password: get('password') });
+        list.push({ line: h + i + 2, code: get('code'), name: get('name'), role: get('role'), access: get('access'), account: get('account'), password: get('password'), branch: get('branch') });
       });
       if (!list.length) throw new Error('ไฟล์ไม่มีแถวข้อมูลใต้หัวคอลัมน์');
       setRows(list);
-      setCheck(await importEmployees(list, false));
+      setCheck(await importEmployees(list, false, branchId));
       setStep('checked');
     } catch (e) {
       setError(errMsg(e)); setStep('idle');
@@ -110,7 +125,7 @@ export function ImportEmployees() {
     const out: ImportRowOut[] = [];
     try {
       for (let i = 0; i < good.length; i += size) {
-        const res = await importEmployees(good.slice(i, i + size), true);
+        const res = await importEmployees(good.slice(i, i + size), true, branchId);
         out.push(...res.rows);
         setProgress(Math.min(good.length, i + size));
       }
@@ -148,6 +163,9 @@ export function ImportEmployees() {
                   <tr><th>{HEAD.code} *</th><td>ใช้เข้าสู่ระบบ · ตัวอักษรภาษาอังกฤษ ตัวเลข หรือ - · ถ้ามีในระบบแล้วจะอัปเดตคนเดิม</td></tr>
                   <tr><th>{HEAD.name} *</th><td>บังคับสำหรับพนักงานใหม่ · เว้นว่าง = ใช้ชื่อเดิม</td></tr>
                   <tr><th>{HEAD.role}</th><td>ใช้ได้: {roles.join(', ') || '—'}</td></tr>
+                  <tr><th>{HEAD.branch}</th><td>{central
+                    ? <>ชื่อหรือรหัสสาขา เช่น {branchList[0]?.name ?? 'หาดใหญ่'} หรือ {branchList[0]?.code ?? 'B01'} · เว้นว่าง = คนเดิมอยู่สาขาเดิม คนใหม่เข้าสาขาที่เลือกด้านบน · ใส่สาขาอื่น = ย้ายสาขา</>
+                    : 'ไม่ต้องใส่ (ทุกแถวเข้าสาขาของคุณ)'}</td></tr>
                 </tbody>
               </table>
               <p className="note">รหัสผ่านเริ่มต้น 123456 (เปลี่ยนตอนเข้าครั้งแรก)</p>
@@ -221,7 +239,7 @@ function ResultTable({ rows }: { rows: ImportRowOut[] }) {
   return (
     <div className="imp-scroll">
       <table className="vs-tbl imp-tbl">
-        <thead><tr><th className="num">แถว</th><th>รหัสพนักงาน</th><th>ชื่อ</th><th>ตำแหน่ง</th><th>พนักงาน</th><th>บัญชี</th><th>รายละเอียด</th></tr></thead>
+        <thead><tr><th className="num">แถว</th><th>รหัสพนักงาน</th><th>ชื่อ</th><th>ตำแหน่ง</th><th>สาขา</th><th>พนักงาน</th><th>บัญชี</th><th>รายละเอียด</th></tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.line} className={r.errors.length ? 'imp-bad' : ''}>
@@ -229,6 +247,7 @@ function ResultTable({ rows }: { rows: ImportRowOut[] }) {
               <td className="mono">{r.code || '—'}</td>
               <td>{r.name || '—'}</td>
               <td className="note">{r.role || '—'}</td>
+              <td className="note">{r.branch || 'ยังไม่ระบุ'}</td>
               <td><span className={`pill ${EMP_TXT[r.employee][1]}`}>{EMP_TXT[r.employee][0]}</span></td>
               <td><span className={`pill ${ACC_TXT[r.account][1]}`}>{ACC_TXT[r.account][0]}</span></td>
               <td className="imp-detail">{r.errors.length ? r.errors.join(' · ') : r.changes.join(' · ') || '—'}</td>

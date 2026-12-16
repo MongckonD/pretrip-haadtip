@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { Employee, Master } from '../lib/types';
+import type { Branch, Employee, Master } from '../lib/types';
 
 /**
  * Master data + how to show an employee. The internal id (EMP01) is only a database key and is never shown:
@@ -17,6 +17,12 @@ export interface MasterCtx extends Master {
   codeOf: (id?: string | null) => string;
   /** "650123 · สมชาย ใจดี" (code and name, whichever exist) */
   labelOf: (id?: string | null) => string;
+  /** branches as a list (empty in test mode) */
+  branchList: Branch[];
+  /** "หาดใหญ่" for a branch id ('' = none) */
+  branchNameOf: (id?: number | null) => string;
+  /** the header line: "สาขาหาดใหญ่" · "ทุกสาขา" (admin กลาง) · "ยังไม่ระบุสาขา" ('' in test mode) */
+  branchLabel: string;
 }
 
 export const MasterContext = createContext<MasterCtx | null>(null);
@@ -32,8 +38,13 @@ export const employeeLabel = (e: Employee) => [e.code, e.name].filter(Boolean).j
 
 export function buildMasterCtx(m: Master, reload: () => Promise<void>): MasterCtx {
   const byId = new Map(m.employees.map((e) => [e.id, e]));
+  const branchList = m.branches ?? [];
+  const branchNameOf = (id?: number | null) => (id == null ? '' : branchList.find((b) => b.id === id)?.name ?? '');
   return {
     ...m,
+    branchList,
+    branchNameOf,
+    branchLabel: !m.branches ? '' : m.central ? 'ทุกสาขา' : m.my_branch != null ? `สาขา${branchNameOf(m.my_branch)}` : 'ยังไม่ระบุสาขา',
     reload,
     visibleEmployees: m.employees.filter((e) => !e.hidden),
     activeEmployees: m.employees.filter((e) => e.active && !e.hidden),

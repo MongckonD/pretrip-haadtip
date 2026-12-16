@@ -189,6 +189,7 @@ function cleanup() {
        DELETE FROM users WHERE id = 'zt-admin1';
        DELETE FROM users WHERE employee_id LIKE 'ZT-%';
        DELETE FROM employees WHERE id LIKE 'ZT-%';
+       DELETE FROM employees WHERE emp_code LIKE 'ZTIMP%';
        DELETE FROM branches WHERE code LIKE 'ZT%';
        DELETE FROM sessions WHERE user_agent = ${q(UA)};`);
 }
@@ -1167,9 +1168,35 @@ async function branchTests(central) {
   r = await badm('POST', '/api/import/employees', { rows: [{ line: 2, code: 'ZTB2X', name: 'x' }], commit: false });
   check('import (admin สาขา) lands in their branch', r.st === 200 && r.j.branch_id === 1, r.j);
 
+  // ---- import: a "สาขา" column per row (name, "สาขา…" or code); empty = keep / the page's branch
+  r = await badm('POST', '/api/import/employees', { rows: [{ line: 2, code: 'ZTIMPX', name: 'x', branch: 'พุนพิน' }, { line: 3, code: 'ZTIMPY', name: 'y', branch: 'B01' }], commit: false });
+  check('import (admin สาขา): a row naming another branch is an error, their own code is fine',
+    r.st === 200 && r.j.rows[0].errors.some((x) => /เฉพาะสาขาของคุณ/.test(x)) && !r.j.rows[1].errors.length && r.j.rows[1].branch === 'หาดใหญ่', r.j?.rows);
+  const impRows = [
+    { line: 2, code: 'ZTIMP1', name: 'ZT นำเข้า1', branch: 'B02', account: 'ไม่' },
+    { line: 3, code: 'ZTIMP2', name: 'ZT นำเข้า2', branch: '', account: 'ไม่' },
+    { line: 4, code: 'ZTIMP3', name: 'ZT นำเข้า3', branch: 'ไม่มีสาขานี้', account: 'ไม่' },
+  ];
+  r = await central('POST', '/api/import/employees', { rows: impRows, commit: false, branch_id: 3 });
+  check('import (admin กลาง): branch by code, empty = the page\'s branch, an unknown branch is an error',
+    r.st === 200 && r.j.rows[0].branch === 'พุนพิน' && r.j.rows[1].branch === 'ชุมพร' && r.j.rows[2].errors.some((x) => /ไม่มีในระบบ/.test(x)), r.j?.rows);
+  r = await central('POST', '/api/import/employees', { rows: impRows.slice(0, 2), commit: true, branch_id: 3 });
+  row = sql(`SELECT (SELECT branch_id FROM employees WHERE emp_code = 'ZTIMP1') a, (SELECT branch_id FROM employees WHERE emp_code = 'ZTIMP2') b`)[0];
+  check('import (admin กลาง) commit: each row lands in its branch', r.st === 200 && row.a === 2 && row.b === 3, { r: r.j, row });
+  r = await central('POST', '/api/import/employees', { rows: [{ line: 2, code: 'ZTIMP1', name: '', branch: '', account: 'ไม่' }], commit: false, branch_id: 5 });
+  check('import: an existing employee with an empty สาขา cell stays where it is', r.st === 200 && r.j.rows[0].employee === 'same' && r.j.rows[0].branch === 'พุนพิน', r.j?.rows);
+  r = await central('POST', '/api/import/employees', { rows: [{ line: 2, code: 'ZTIMP1', name: '', branch: 'สาขาหาดใหญ่', account: 'ไม่' }], commit: true });
+  row = sql(`SELECT branch_id FROM employees WHERE emp_code = 'ZTIMP1'`)[0];
+  check('import (admin กลาง): naming another branch moves the employee', r.st === 200 && r.j.rows[0].changes.some((x) => /พุนพิน → หาดใหญ่/.test(x)) && row.branch_id === 1, { r: r.j?.rows, row });
+  r = await badm('POST', '/api/import/employees', { rows: [{ line: 2, code: 'ZTIMP2', name: '', branch: '' }], commit: false });
+  check('import (admin สาขา): another branch\'s employee cannot be pulled in', r.st === 200 && r.j.rows[0].errors.some((x) => /สาขาอื่น/.test(x)) && r.j.rows[0].name === '', r.j?.rows);
+  r = await central('POST', '/api/import/vehicles', { rows: [{ line: 2, plate: 'ZT-IMP1', type: 'x', branch: 'ภูเก็ต' }, { line: 3, plate: 'ZT-B3', type: '', branch: '' }], commit: true, branch_id: 2 });
+  row = sql(`SELECT (SELECT branch_id FROM vehicles WHERE plate = 'ZT-IMP1') a, (SELECT branch_id FROM vehicles WHERE plate = 'ZT-B3') b`)[0];
+  check('import vehicles (admin กลาง): branch per row, an existing vehicle with an empty cell keeps its branch', r.st === 200 && row.a === 8 && row.b === 4, { r: r.j?.rows, row });
+
   // ---- branch list
   r = await badm('GET', '/api/branches');
-  check('admin สาขา: branch list = their own branch', r.st === 200 && r.j.length === 1 && r.j[0].name === 'หาดใหญ่', r.j);
+  check('admin สาขา: branch list = their own branch', r.st === 200 && r.j.rows.length === 1 && r.j.rows[0].name === 'หาดใหญ่' && r.j.unassigned === null, r.j);
   r = await badm('POST', '/api/branches', { code: 'ZT1', name: 'ZT สาขาทดสอบ' });
   check('admin สาขา cannot add a branch (403)', r.st === 403, r);
   r = await central('POST', '/api/branches', { code: 'zt1', name: 'ZT สาขาทดสอบ' });
@@ -1178,6 +1205,10 @@ async function branchTests(central) {
   r = await central('PUT', `/api/branches/${newId}`, { code: 'ZT2' });
   const r3 = await central('PUT', `/api/branches/${newId}`, { name: 'หาดใหญ่' });
   check('admin กลาง changes a branch number; a name already used is refused', r.st === 200 && r3.st === 409, { r, r3 });
+  r = await central('GET', '/api/branches');
+  const hy = r.j?.rows?.find((x) => x.id === 1);
+  check('admin กลาง: branch list with vehicle / employee / admin counts and the unassigned count',
+    r.st === 200 && r.j.rows.length >= 20 && hy.vehicles >= 1 && hy.employees >= 2 && hy.admins >= 1 && typeof r.j.unassigned?.employees === 'number', { hy, un: r.j?.unassigned });
   r = await s2('GET', '/api/branches');
   check('staff cannot read the branch list API (403)', r.st === 403, r);
 }
