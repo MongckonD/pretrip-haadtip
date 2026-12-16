@@ -1182,6 +1182,29 @@ async function branchTests(central) {
   check('staff cannot read the branch list API (403)', r.st === 403, r);
 }
 
+/** delete a vehicle check / PPE sheet: only its team (before: any staff account could, by id) */
+async function teamDeleteTests() {
+  section('delete: only the team of a check / PPE sheet');
+  const staff1 = api(newSession('staff1'));
+  const staff2 = api(newSession('staff2')); // staff2: not on 70 1234's team
+  const mine = sql(`SELECT id FROM vehicle_inspections WHERE inspect_date = ${q(TODAY)} AND vehicle_id = 'local-veh-701234'`)[0]
+    ?? sql(`SELECT id FROM vehicle_inspections WHERE inspect_date = ${q(TODAY)} AND vehicle_id = (SELECT id FROM vehicles WHERE plate = '70 1234')`)[0];
+  let r = await staff2('DELETE', `/api/vehicle-inspections/${mine.id}`);
+  const still = sql(`SELECT count(*) n FROM vehicle_inspections WHERE id = ${q(mine.id)}`)[0].n;
+  check("staff of another team cannot delete a vehicle check by its id (403, kept)", r.st === 403 && still === 1, r);
+  // a PPE sheet of EMP02 on 70 1234 (an earlier day: no clash with today's tests), saved by staff1
+  sql(`INSERT INTO ppe_inspections (id, inspect_date, employee_id, inspector_id, vehicle_id, created_by)
+       VALUES ('zt-ppe-del', ${q(PAST)}, 'EMP02', 'EMP02', (SELECT id FROM vehicles WHERE plate = '70 1234'), 'staff1')`);
+  try {
+    r = await staff2('DELETE', '/api/ppe-inspections/zt-ppe-del');
+    check('staff of another team cannot delete a PPE sheet by its id (403)', r.st === 403, r);
+    r = await staff1('DELETE', '/api/ppe-inspections/zt-ppe-del');
+    check('who saved the PPE sheet can delete it', r.st === 200 && !sql(`SELECT 1 FROM ppe_inspections WHERE id = 'zt-ppe-del'`).length, r);
+  } finally {
+    sql(`DELETE FROM ppe_inspections WHERE id = 'zt-ppe-del'`);
+  }
+}
+
 async function main() {
   if (await portInUse(PORT)) throw new Error(`port ${PORT} is in use — stop the other wrangler dev first`);
   console.log('applying local migrations…');
@@ -1226,6 +1249,7 @@ async function main() {
   await firstPasswordTests(admin);
   await vehicleTests(admin);
   await branchTests(admin);
+  await teamDeleteTests();
 }
 
 let crashed = null;
