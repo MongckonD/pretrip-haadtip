@@ -47,12 +47,13 @@ interface Row {
 }
 
 interface Filters {
-  from: string; to: string; plate: string; dman: string; h1: string; h2: string; h3: string;
+  /** helper: one box for Helper 1–3 (a name matches whichever helper slot it is in) */
+  from: string; to: string; plate: string; dman: string; helper: string;
   check: '' | 'pass' | 'fail'; status: '' | Status;
   /** สาขา (admin กลาง; null = every branch) */
   branch: number | null;
 }
-const thisMonth = (): Filters => ({ from: monthStart(today()), to: today(), plate: '', dman: '', h1: '', h2: '', h3: '', check: '', status: '', branch: null });
+const thisMonth = (): Filters => ({ from: monthStart(today()), to: today(), plate: '', dman: '', helper: '', check: '', status: '', branch: null });
 const NONE = '(ไม่มี)';
 const has = (cell: string, q: string) => !q || (q === NONE ? !cell : cell.toLowerCase().includes(q.trim().toLowerCase()));
 
@@ -97,7 +98,8 @@ function useRows(d: Data | null): Row[] {
 
 /** apply the filters; newest first */
 function applyFilters(rows: Row[], f: Filters): Row[] {
-  return rows.filter((r) => has(r.plate, f.plate) && has(r.dman, f.dman) && has(r.h1, f.h1) && has(r.h2, f.h2) && has(r.h3, f.h3)
+  return rows.filter((r) => has(r.plate, f.plate) && has(r.dman, f.dman) 
+    && (f.helper === NONE ? !r.h1 && !r.h2 && !r.h3 : !f.helper || [r.h1, r.h2, r.h3].some((h) => h && has(h, f.helper)))
     && (!f.check || (f.check === 'fail' ? r.fail > 0 : r.fail === 0))
     && (!f.status || r.status === f.status)).sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time) || a.plate.localeCompare(b.plate, 'th'));
 }
@@ -132,7 +134,7 @@ export function SummaryPage() {
   const plateOpts = useMemo(() => vehicles.filter((v) => draft.branch === null || v.branch_id === draft.branch)
     .sort((a, b) => a.plate.localeCompare(b.plate, 'th')).map((v) => ({ value: v.plate })), [vehicles, draft.branch]);
   const peopleOpts = useMemo(() => employees.filter((e) => e.name && !e.hidden).map((e) => ({ value: e.name, label: e.code ? `${e.name} (${e.code})` : e.name })), [employees]);
-  const box = (k: 'plate' | 'dman' | 'h1' | 'h2' | 'h3', label: string, withNone: boolean) => (
+  const box = (k: 'plate' | 'dman' | 'helper', label: string, withNone: boolean) => (
     <div className="rp-field">
       <span className="ro-label">{label}</span>
       <ComboText value={draft[k]} onChange={(v) => set(k, v)} blank="— ทั้งหมด —" ariaLabel={`ค้นหา ${label}`} onEnter={() => search()}
@@ -156,9 +158,7 @@ export function SummaryPage() {
           <BranchFilterField value={draft.branch} onChange={(v) => set('branch', v)} />
           {box('plate', 'ทะเบียนรถ', false)}
           {box('dman', 'D-Man', false)}
-          {box('h1', 'Helper1', true)}
-          {box('h2', 'Helper2', true)}
-          {box('h3', 'Helper3', true)}
+          {box('helper', 'Helper', true)}
           <label className="rp-field">
             <span className="ro-label">ผลการตรวจ</span>
             <select aria-label="ผลการตรวจ" value={draft.check} onChange={(e) => set('check', e.target.value as Filters['check'])}>
