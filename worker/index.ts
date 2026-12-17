@@ -106,6 +106,7 @@ const ROUTES: Route[] = [
   { m: 'GET', re: /^\/api\/trip-activities$/, h: trip.listTripActivities },
   { m: 'DELETE', re: /^\/api\/trip-activities\/([^/]+)$/, h: trip.deleteTripActivity },
   { m: 'POST', re: /^\/api\/trip-activities\/start$/, h: trip.startWork },
+  { m: 'POST', re: /^\/api\/shipments$/, h: trip.addShipment },
   { m: 'POST', re: /^\/api\/trip-activities\/([^/]+)\/end$/, h: trip.endWork },
   // ส่งมอบเงินที่สาขา: a time stamp on the work day (FEATURE_MONEY_HANDOVER)
   { m: 'GET', re: /^\/api\/trip-activities\/([^/]+)\/money$/, h: money.getMoneyHandover },

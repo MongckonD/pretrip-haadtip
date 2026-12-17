@@ -236,7 +236,8 @@ export function StoreTimeLogPage({ goVehicle, goWork }: { goVehicle?: () => void
     </div>
   ) : ended ? (
     <div className="st-locked" role="status">
-      <span><b>จบงานแล้ว ({thTime(day.work?.ended_at ?? null)} น.)</b></span>
+      <span><b>จบงาน{(day.work?.round_no ?? 1) > 1 ? `รอบที่ ${day.work?.round_no}` : ''}แล้ว ({thTime(day.work?.ended_at ?? null)} น.)</b>
+        {' '}มีส่งรอบต่อไป? เพิ่มเลข Shipment ที่หน้าตรวจรถ แล้วกด "เริ่มการทำงาน" ใหม่</span>
     </div>
   ) : null;
   const lightbox = zoom && <Lightbox photos={zoom.photos} start={zoom.start} onClose={() => setZoom(null)} />;
@@ -376,6 +377,9 @@ export function StoreTimeLogPage({ goVehicle, goWork }: { goVehicle?: () => void
       <div className="row spread">
         <div>
           <h2 className="flush">ร้านค้าวันนี้ · {day.check.plate}</h2>
+          {day.work?.shipment_no && (
+            <span className="note">รอบที่ {day.work.round_no ?? 1} · Shipment <b className="mono">{day.work.shipment_no}</b> · </span>
+          )}
           <span className="note">{rows.length ? `${rows.length} ร้าน` : 'ยังไม่มีร้าน'}</span>
         </div>
         <RefreshButton onRefresh={reload} />

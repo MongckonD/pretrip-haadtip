@@ -675,6 +675,12 @@ export async function startWork(plate: string) {
   return { id: t.id, work_started_at: now };
 }
 
+/** test mode: rounds are not kept (real backend only) */
+export async function addShipment(_plate: string, shipment: string) {
+  await tick();
+  return { id: uuid(), round_no: 2, shipment_no: shipment };
+}
+
 export async function endWork(id: string) {
   await tick();
   const t = load().trips.find((x) => x.id === id);

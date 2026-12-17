@@ -145,11 +145,11 @@ function Cards({ days, money }: { days: StoreLogDay[]; money: boolean }) {
   const cases = stores.reduce((n, s) => n + (s.cases ?? 0), 0);
   const fullPhotos = stores.filter((s) => SLOTS.every((x) => s.equipment[x.slot])).length;
   const cards = [
-    { icon: <TruckIcon />, label: 'รถที่ทำงาน (คัน-วัน)', value: String(days.length), tone: 'all' },
+    { icon: <TruckIcon />, label: 'รอบส่ง (Shipment)', value: String(days.length), tone: 'all' },
     { icon: <StoreIcon />, label: cancelled ? `ร้านที่ส่ง (ยกเลิก ${cancelled})` : 'ร้านทั้งหมด', value: String(stores.length), tone: 'all' },
     { icon: <BoxIcon />, label: 'ลังที่ต้องส่งรวม', value: cases.toLocaleString('th-TH'), tone: 'wait' },
     { icon: <CameraIcon />, label: 'รูปอุปกรณ์ครบ 4 รูป (ร้าน)', value: `${fullPhotos}/${stores.length}`, tone: 'pass' },
-    ...(money ? [{ icon: <CheckCircleIcon />, label: 'ส่งมอบเงินแล้ว (คัน-วัน)', value: `${days.filter((d) => d.money).length}/${days.length}`, tone: 'pass' }] : []),
+    ...(money ? [{ icon: <CheckCircleIcon />, label: 'ส่งมอบเงินแล้ว (รอบ)', value: `${days.filter((d) => d.money).length}/${days.length}`, tone: 'pass' }] : []),
   ];
   return (
     <div className="rp-cards">
@@ -175,16 +175,17 @@ function DayTable({ days, money, arrive, from, to }: { days: StoreLogDay[]; mone
   const pages = Math.max(1, Math.ceil(days.length / PAGE_SIZE));
   const p = Math.min(page, pages - 1);
   const shown = days.slice(p * PAGE_SIZE, (p + 1) * PAGE_SIZE);
-  const keyOf = (d: StoreLogDay) => `${d.date}|${d.plate}`;
-  const cols = 10 + (money ? 1 : 0) + (arrive ? 1 : 0);
+  // one row per round (shipment): a vehicle delivering twice a day has 2 rows
+  const keyOf = (d: StoreLogDay) => d.trip_id ?? `${d.date}|${d.plate}`;
+  const cols = 11 + (money ? 1 : 0) + (arrive ? 1 : 0);
 
   function csv() {
-    const head = ['วันที่', 'ทะเบียนรถ', 'D-Man', 'เริ่มงาน', 'ถึงร้านแรก', 'ถึงร้านสุดท้าย', 'จบงาน',
+    const head = ['เลข Shipment', 'รอบ', 'วันที่', 'ทะเบียนรถ', 'D-Man', 'เริ่มงาน', 'ถึงร้านแรก', 'ถึงร้านสุดท้าย', 'จบงาน',
       'ร้านที่', 'สถานะร้าน', 'เหตุผลที่ยกเลิก', 'เวลาถึงร้าน', 'เริ่มจับเวลา', 'หยุดจับเวลา', 'เวลาเดินทางมาร้านนี้ (นาที)', 'เวลาในร้าน (นาที)', 'ประเภทร้าน', 'ลังที่ต้องส่ง',
       'รูปหน้าร้าน', ...SAFE_COL, ...SLOTS.map((x) => `รูป ${x.name}`), 'เพิ่มร้านโดย', ...(arrive ? ['ถึงสาขา', 'ถึงสาขา บันทึกโดย'] : []), ...(money ? ['ส่งมอบเงิน', 'ส่งมอบเงิน บันทึกโดย'] : [])];
     const rows: (string | number)[][] = [];
     for (const d of days) {
-      const dayCols = [mdy(d.date), d.plate, d.dman, t(d.work_started_at), firstStore(d), lastStore(d), t(d.work_ended_at)];
+      const dayCols = [d.shipment_no ?? '', d.round_no ?? 1, mdy(d.date), d.plate, d.dman, t(d.work_started_at), firstStore(d), lastStore(d), t(d.work_ended_at)];
       const moneyCols = [...(arrive ? [d.arrive?.time ?? '', d.arrive?.by ?? ''] : []), ...(money ? [d.money?.time ?? '', d.money?.by ?? ''] : [])];
       if (!d.stores.length) { rows.push([...dayCols, '', '', '', '', '', '', '', '', '', '', '', ...SAFE_COL.map(() => ''), ...SLOTS.map(() => ''), '', ...moneyCols]); continue; }
       d.stores.forEach((s, i) => {
@@ -221,7 +222,7 @@ function DayTable({ days, money, arrive, from, to }: { days: StoreLogDay[]; mone
   return (
     <section className="panel">
       <div className="row spread head-row">
-        <span className="note">ช่วง {mdy(from)} – {mdy(to)} · พบ {days.length} คัน-วัน</span>
+        <span className="note">ช่วง {mdy(from)} – {mdy(to)} · พบ {days.length} รอบส่ง (Shipment)</span>
         {days.length > 0 && <button type="button" className="btn ghost sm" onClick={csv}>ดาวน์โหลด CSV</button>}
       </div>
       {!days.length ? <div className="empty">ไม่พบข้อมูลในช่วงหรือเงื่อนไขที่เลือก</div> : (
@@ -229,7 +230,7 @@ function DayTable({ days, money, arrive, from, to }: { days: StoreLogDay[]; mone
           <table className="sum-tbl rp-tbl slg-tbl">
             <thead>
               <tr>
-                <th>วันที่</th><th>ทะเบียนรถ</th><th>D-Man</th><th className="num">เริ่มงาน</th><th className="num">ถึงร้านแรก</th><th className="num">ถึงร้านสุดท้าย</th><th className="num">จบงาน</th>
+                <th>Shipment</th><th>วันที่</th><th>ทะเบียนรถ</th><th>D-Man</th><th className="num">เริ่มงาน</th><th className="num">ถึงร้านแรก</th><th className="num">ถึงร้านสุดท้าย</th><th className="num">จบงาน</th>
                 <th className="num">ร้าน</th><th className="num">ลัง</th>{arrive && <th className="num">ถึงสาขา</th>}{money && <th className="num">ส่งมอบเงิน</th>}<th />
               </tr>
             </thead>
@@ -240,6 +241,7 @@ function DayTable({ days, money, arrive, from, to }: { days: StoreLogDay[]; mone
                 return (
                   <Fragment key={k}>
                     <tr className={isOpen ? 'slg-open' : undefined}>
+                      <td className="mono"><b>{d.shipment_no || '–'}</b>{(d.round_no ?? 1) > 1 && <span className="ship-tag">รอบ {d.round_no}</span>}</td>
                       <td className="mono">{mdy(d.date)}</td>
                       <td><b>{d.plate}</b></td>
                       <td>{d.dman || '–'}</td>

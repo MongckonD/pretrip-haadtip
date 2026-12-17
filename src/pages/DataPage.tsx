@@ -12,6 +12,7 @@
 import { useEffect, useState } from 'react';
 import { useMaster, type MasterCtx } from '../components/MasterContext';
 import { RefreshButton } from '../components/RefreshButton';
+import { mergeRounds } from '../lib/trips';
 import { adminStoreLog, listPpeInspections, listTripActivities, listVehicleInspections, withBranch } from '../lib/api';
 import { BranchFilterField } from '../components/BranchesPanel';
 import { activeStores, cancelText, storeMin, tm, travelMin } from '../lib/storeLog';
@@ -65,10 +66,10 @@ function ppeTable(P: PpeInspection[], m: MasterCtx): Table {
 const hm = (min: number) => `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`;
 
 function workTable(T: TripActivity[], m: MasterCtx): Table {
-  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ประเภทรถ', 'รหัส D-Man', 'ชื่อ D-Man', 'เวลาเริ่มงาน', 'เวลาจบงาน',
+  const head = ['เลข Shipment', 'รอบ', 'วันที่', 'เดือน', 'ทะเบียนรถ', 'ประเภทรถ', 'รหัส D-Man', 'ชื่อ D-Man', 'เวลาเริ่มงาน', 'เวลาจบงาน',
     'เวลาทำงาน (นาที)', 'เวลาทำงาน (ชม.:นาที)', 'สถานะ'];
-  const rows = [...T].sort((a, b) => a.activity_date.localeCompare(b.activity_date) || a.plate.localeCompare(b.plate, 'th')).map((t) => [
-    t.activity_date, t.month, t.plate, m.vehicles.find((v) => v.plate === t.plate)?.type ?? '', m.codeOf(t.dman_id), m.nameOf(t.dman_id),
+  const rows = [...T].sort((a, b) => a.activity_date.localeCompare(b.activity_date) || a.plate.localeCompare(b.plate, 'th') || (a.round_no ?? 1) - (b.round_no ?? 1)).map((t) => [
+    t.shipment_no ?? '', t.round_no ?? 1, t.activity_date, t.month, t.plate, m.vehicles.find((v) => v.plate === t.plate)?.type ?? '', m.codeOf(t.dman_id), m.nameOf(t.dman_id),
     t.start_time ?? '', t.end_time ?? '',
     t.work_minutes ?? '', t.work_minutes != null ? hm(t.work_minutes) : '',
     t.work_ended_at ? 'จบงานแล้ว' : 'ยังไม่จบงาน',
@@ -183,7 +184,7 @@ function useTabData(tab: Tab, month: string, reloadKey: number, branch: number |
         const [trips, veh] = await Promise.all([listTripActivities({ month }), listVehicleInspections({ month })]);
         return [
           { table: workTable(trips, master) },
-          { key: 'work-employee', title: 'เวลาทำงานของพนักงาน', note: '1 แถว = พนักงาน 1 คน / วัน', table: employeeWorkTable(veh, trips, master) },
+          { key: 'work-employee', title: 'เวลาทำงานของพนักงาน', note: '1 แถว = พนักงาน 1 คน / วัน (รวมทุกรอบส่ง)', table: employeeWorkTable(veh, mergeRounds(trips), master) },
         ];
       }
       const r = await adminStoreLog(`${month}-01`, lastDay(month));

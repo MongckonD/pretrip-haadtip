@@ -227,7 +227,7 @@ export function failedDefects(f: VehicleForm) {
 
 export async function saveVehicleInspection(f: VehicleForm) {
   const r = await call<{ id: string }>('POST', '/api/vehicle-inspections', {
-    id: f.id, date: f.date, time: f.time, dman: f.dman, h1: f.h1, h2: f.h2, h3: f.h3,
+    id: f.id, date: f.date, time: f.time, dman: f.dman, h1: f.h1, h2: f.h2, h3: f.h3, shipment: f.shipment.trim(),
     plate: f.plate.trim(), mileage: f.mileage.trim(), note: f.note, results: f.results, photos: f.photos,
     defects: failedDefects(f),
   });
@@ -367,6 +367,9 @@ export async function deleteTripActivity(id: string) {
 /** "เริ่มการทำงาน": the server stamps the start time on today's trip of this vehicle */
 export const startWork = (plate: string) =>
   call<{ id: string; work_started_at: string }>('POST', '/api/trip-activities/start', { plate: plate.trim() });
+/** "เพิ่มรอบส่ง": the next round's เลข Shipment (after the last round ended) */
+export const addShipment = (plate: string, shipment: string) =>
+  call<{ id: string; round_no: number; shipment_no: string }>('POST', '/api/shipments', { plate: plate.trim(), shipment: shipment.trim() });
 /** "จบงาน / หยุดเวลาทำงาน" */
 export const endWork = (id: string) =>
   call<{ id: string; work_ended_at: string }>('POST', `/api/trip-activities/${encodeURIComponent(id)}/end`, {});

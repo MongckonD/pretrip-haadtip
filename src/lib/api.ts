@@ -16,7 +16,7 @@ export const {
   listVehicleInspections, saveVehicleInspection, deleteVehicleInspection, setVehicleApproval, setVehicleRejection,
   uploadPhoto, removePhotos, signedUrls,
   listPpeInspections, savePpeInspections, deletePpeInspection,
-  listTripActivities, deleteTripActivity, startWork, endWork,
+  listTripActivities, deleteTripActivity, startWork, endWork, addShipment,
   getMyLicense, saveMyLicense, listLicenses, licensePhotoUrl,
   listStorePhotos, addStorePhoto, replaceStorePhoto, storeTimer, putEquipmentPhoto, deleteEquipmentPhoto, addSafetyPhoto, deleteSafetyPhoto, deleteStoreFrontPhoto, saveStoreInfo, cancelStore, uncancelStore,
   getMoneyHandover, stampMoneyHandover, undoMoneyHandover, getBranchArrival, stampBranchArrival, undoBranchArrival, getReturnMileage, saveReturnMileage, adminEndWork, adminStoreLog,

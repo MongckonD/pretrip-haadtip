@@ -92,14 +92,17 @@ async function sendImage(env: Env, key: string, req: Request) {
 }
 
 type Work = { work_started_at: string | null; work_ended_at: string | null };
-type TeamCheck = CheckOwner & Work & { id: string; vehicle_id: string; plate: string };
+type TeamCheck = CheckOwner & Work & { id: string; vehicle_id: string; plate: string; trip_id: string | null; round_no: number | null; shipment_no: string | null };
 
 /** today's vehicle check where this account is on the team (saved it, or is the D-Man / a helper) */
 async function myCheckToday(env: Env, actor: Actor): Promise<TeamCheck | null> {
   return env.DB.prepare(
-    `SELECT vi.id, vi.vehicle_id, v.plate, vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id, t.work_started_at, t.work_ended_at
+    `SELECT vi.id, vi.vehicle_id, v.plate, vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id, t.work_started_at, t.work_ended_at,
+            t.id AS trip_id, t.round_no, (SELECT shipment_no FROM shipments WHERE id = t.shipment_id) AS shipment_no
        FROM vehicle_inspections vi JOIN vehicles v ON v.id = vi.vehicle_id
-       LEFT JOIN trip_activities t ON t.activity_date = vi.inspect_date AND t.vehicle_id = vi.vehicle_id
+       -- the newest round (shipment) of the day: stores belong to it
+       LEFT JOIN trip_activities t ON t.id = (SELECT x.id FROM trip_activities x
+         WHERE x.activity_date = vi.inspect_date AND x.vehicle_id = vi.vehicle_id ORDER BY x.round_no DESC LIMIT 1)
       WHERE vi.inspect_date = ?1
         AND (vi.created_by = ?2 OR (?3 IS NOT NULL AND ?3 IN (vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id)))
       ORDER BY vi.created_at LIMIT 1`,
@@ -115,20 +118,20 @@ function requireWorking(w: Work, plate: string) {
   if (w.work_ended_at) throw conflict(`รถ ${plate} จบงานแล้ว`);
 }
 
-/** a store of this vehicle today whose timer is still running (other than exceptId): its number in the list */
-async function runningStore(env: Env, date: string, vehicleId: string, exceptId = '') {
+/** a store of this round (work record) whose timer is still running (other than exceptId): its number in the list */
+async function runningStore(env: Env, tripId: string | null, exceptId = '') {
   const r = await env.DB.prepare(
-    `SELECT (SELECT count(*) FROM store_photos x WHERE x.photo_date = p.photo_date AND x.vehicle_id = p.vehicle_id AND x.taken_at <= p.taken_at) AS n
+    `SELECT (SELECT count(*) FROM store_photos x WHERE x.trip_activity_id = p.trip_activity_id AND x.taken_at <= p.taken_at) AS n
        FROM store_photos p
-      WHERE p.photo_date = ?1 AND p.vehicle_id = ?2 AND p.started_at IS NOT NULL AND p.ended_at IS NULL AND p.id <> ?3
+      WHERE p.trip_activity_id = ?1 AND p.started_at IS NOT NULL AND p.ended_at IS NULL AND p.id <> ?2
       LIMIT 1`,
-  ).bind(date, vehicleId, exceptId).first<{ n: number }>();
+  ).bind(tripId, exceptId).first<{ n: number }>();
   return r?.n ?? null;
 }
 
 type StoreCtx = CheckOwner & Work & {
   id: string; photo_date: string; vehicle_id: string; plate: string; r2_key: string | null; started_at: string | null; ended_at: string | null;
-  cancelled_at: string | null;
+  cancelled_at: string | null; trip_activity_id: string | null;
 };
 const idOf = (v: string) => {
   if (!/^[0-9a-f-]{1,64}$/.test(v)) throw notFound('ไม่พบร้านนี้');
@@ -140,12 +143,12 @@ const idOf = (v: string) => {
  */
 async function storeCtx(env: Env, actor: Actor, id: string, change: boolean, allowCancelled = false): Promise<StoreCtx> {
   const s = await env.DB.prepare(
-    `SELECT p.id, p.photo_date, p.vehicle_id, p.r2_key, p.started_at, p.ended_at, p.cancelled_at, v.plate, p.branch_id,
+    `SELECT p.id, p.photo_date, p.vehicle_id, p.r2_key, p.started_at, p.ended_at, p.cancelled_at, v.plate, p.branch_id, p.trip_activity_id,
             vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id, t.work_started_at, t.work_ended_at
        FROM store_photos p
        JOIN vehicles v ON v.id = p.vehicle_id
        LEFT JOIN vehicle_inspections vi ON vi.id = p.vehicle_inspection_id
-       LEFT JOIN trip_activities t ON t.activity_date = p.photo_date AND t.vehicle_id = p.vehicle_id
+       LEFT JOIN trip_activities t ON t.id = p.trip_activity_id
       WHERE p.id = ?1`,
   ).bind(idOf(id)).first<StoreCtx>();
   if (!s) throw notFound('ไม่พบร้านนี้');
@@ -204,11 +207,14 @@ export async function listStorePhotos({ env, actor }: Ctx) {
   requireStaff(actor);
   const c = await myCheckToday(env, actor);
   if (!c) return json({ date: todayTH(), check: null, work: null, rows: [] });
-  const { results } = await env.DB.prepare(`${rowSql(env)} WHERE p.photo_date = ?1 AND p.vehicle_id = ?2 ORDER BY p.taken_at`)
-    .bind(todayTH(), c.vehicle_id).all<Row>();
+  // the stores of the newest round only (each shipment round has its own store list)
+  const { results } = c.trip_id
+    ? await env.DB.prepare(`${rowSql(env)} WHERE p.trip_activity_id = ?1 ORDER BY p.taken_at`).bind(c.trip_id).all<Row>()
+    : { results: [] as Row[] };
   return json({
     date: todayTH(), check: { id: c.id, plate: c.plate },
-    work: { started_at: c.work_started_at, ended_at: c.work_ended_at }, rows: results.map(out),
+    work: { started_at: c.work_started_at, ended_at: c.work_ended_at, round_no: c.round_no, shipment_no: c.shipment_no },
+    rows: results.map(out),
   });
 }
 
@@ -219,7 +225,7 @@ export async function addStorePhoto({ env, actor, req }: Ctx) {
   if (!c) throw bad('ยังไม่มีการตรวจรถของทีมคุณวันนี้');
   requireWorking(c, c.plate);
   // one store at a time (old store-timer rule): stop the timer of the store before going to the next one
-  const open = await runningStore(env, todayTH(), c.vehicle_id);
+  const open = await runningStore(env, c.trip_id);
   if (open) throw conflict(`ยังจับเวลาร้านที่ ${open} อยู่`);
   const { bytes, type } = await readImage(req);
   const takenAt = new Date().toISOString();
@@ -229,9 +235,9 @@ export async function addStorePhoto({ env, actor, req }: Ctx) {
   try {
     await env.DB.batch([
       env.DB.prepare(
-        `INSERT INTO store_photos (id, photo_date, vehicle_id, vehicle_inspection_id, r2_key, content_type, size_bytes, taken_at, created_by, branch_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT branch_id FROM vehicles WHERE id = ?3))`,
-      ).bind(id, day, c.vehicle_id, c.id, key, type, bytes.length, takenAt, actor.id),
+        `INSERT INTO store_photos (id, photo_date, vehicle_id, vehicle_inspection_id, r2_key, content_type, size_bytes, taken_at, created_by, branch_id, trip_activity_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT branch_id FROM vehicles WHERE id = ?3), ?10)`,
+      ).bind(id, day, c.vehicle_id, c.id, key, type, bytes.length, takenAt, actor.id, c.trip_id),
       audit(env, actor, 'create', 'store_photos', id, { plate: c.plate }),
     ]);
   } catch (e) {
@@ -312,7 +318,7 @@ async function timer(ctx: Ctx, action: 'start' | 'end' | 'resume') {
   requireFeature(env);
   const s = await storeCtx(env, actor, params[0], true);
   if (action !== 'end') {
-    const open = await runningStore(env, s.photo_date, s.vehicle_id, s.id);
+    const open = await runningStore(env, s.trip_activity_id, s.id);
     if (open) throw conflict(`ยังจับเวลาร้านที่ ${open} อยู่`);
   }
   if (action === 'start') {
@@ -460,14 +466,15 @@ export async function getSafetyPhoto({ env, actor, params, req }: Ctx) {
 /* ------------------------------------------------------------------------------------------------------------------
  * Admin home → "ข้อมูลเวลาร้านค้า": every vehicle's work day in a date range (at most 31 days)
  *   GET /api/admin/store-log?from=YYYY-MM-DD&to=YYYY-MM-DD
- *   → { from, to, money, days: [{ date, plate, trip_id, dman, work_started_at, work_ended_at, arrive, money, stores: [store rows] }] }
+ * One row per round (shipment): a vehicle that delivers twice a day has 2 rows, each with its own เลข Shipment.
+ *   → { from, to, money, days: [{ date, plate, trip_id, round_no, shipment_no, dman, work_started_at, work_ended_at, arrive, money, stores: [store rows] }] }
  * Two reads, both on an index: trip_activities (activity_date, vehicle_id) and store_photos (photo_date, vehicle_id, taken_at).
  * Photos open through the normal store photo links (admins may read them).
  * ---------------------------------------------------------------------------------------------------------------- */
 type TripDay = {
   id: string; activity_date: string; vehicle_id: string; plate: string; dman: string | null;
   work_started_at: string | null; work_ended_at: string | null; handed_at: string | null; money_by: string | null;
-  arrived_at: string | null; arrive_by: string | null;
+  arrived_at: string | null; arrive_by: string | null; round_no: number; shipment_no: string | null;
 };
 
 export async function adminStoreLog({ env, actor, url }: Ctx) {
@@ -485,6 +492,7 @@ export async function adminStoreLog({ env, actor, url }: Ctx) {
   const [trips, stores] = await env.DB.batch([
     env.DB.prepare(
       `SELECT t.id, t.activity_date, t.vehicle_id, v.plate, coalesce(e.name, t.dman_id) AS dman, t.work_started_at, t.work_ended_at,
+              t.round_no, (SELECT shipment_no FROM shipments WHERE id = t.shipment_id) AS shipment_no,
               ${money ? `m.handed_at, coalesce(nullif(mu.display_name, ''), me.name, m.handed_by) AS money_by` : 'NULL AS handed_at, NULL AS money_by'},
               ${arrive ? `a.arrived_at, coalesce(nullif(au.display_name, ''), ae.name, a.arrived_by) AS arrive_by` : 'NULL AS arrived_at, NULL AS arrive_by'}
          FROM trip_activities t
@@ -499,35 +507,35 @@ export async function adminStoreLog({ env, actor, url }: Ctx) {
         WHERE t.activity_date BETWEEN ?1 AND ?2${branchSql(actor, 't.branch_id')}`,
     ).bind(from, to),
     env.DB.prepare(
-      `${rowSql(env).replace('SELECT p.id,', 'SELECT p.photo_date, p.vehicle_id, (SELECT plate FROM vehicles WHERE id = p.vehicle_id) AS plate, p.id,')}
+      `${rowSql(env).replace('SELECT p.id,', 'SELECT p.photo_date, p.vehicle_id, p.trip_activity_id, (SELECT plate FROM vehicles WHERE id = p.vehicle_id) AS plate, p.id,')}
         WHERE p.photo_date BETWEEN ?1 AND ?2${branchSql(actor, 'p.branch_id')} ORDER BY p.taken_at`,
     ).bind(from, to),
   ]);
   type Day = {
-    date: string; plate: string; trip_id: string | null; dman: string;
+    date: string; plate: string; trip_id: string | null; round_no: number; shipment_no: string | null; dman: string;
     work_started_at: string | null; work_ended_at: string | null;
     arrive: { arrived_at: string; time: string | null; by: string } | null;
     money: { handed_at: string; time: string | null; by: string } | null; stores: ReturnType<typeof out>[];
   };
   const days = new Map<string, Day>();
   for (const t of trips.results as TripDay[]) {
-    days.set(`${t.activity_date}|${t.vehicle_id}`, {
-      date: t.activity_date, plate: t.plate, trip_id: t.id, dman: t.dman ?? '',
+    days.set(t.id, {
+      date: t.activity_date, plate: t.plate, trip_id: t.id, round_no: t.round_no, shipment_no: t.shipment_no, dman: t.dman ?? '',
       work_started_at: t.work_started_at, work_ended_at: t.work_ended_at,
       arrive: t.arrived_at ? { arrived_at: t.arrived_at, time: thaiTime(t.arrived_at), by: t.arrive_by ?? '' } : null,
       money: t.handed_at ? { handed_at: t.handed_at, time: thaiTime(t.handed_at), by: t.money_by ?? '' } : null, stores: [],
     });
   }
-  for (const r of stores.results as (Row & { photo_date: string; vehicle_id: string; plate: string })[]) {
-    const k = `${r.photo_date}|${r.vehicle_id}`;
+  for (const r of stores.results as (Row & { photo_date: string; vehicle_id: string; trip_activity_id: string | null; plate: string })[]) {
+    const k = r.trip_activity_id ?? `${r.photo_date}|${r.vehicle_id}`;
     let d = days.get(k);
     if (!d) {
-      d = { date: r.photo_date, plate: r.plate, trip_id: null, dman: '', work_started_at: null, work_ended_at: null, arrive: null, money: null, stores: [] };
+      d = { date: r.photo_date, plate: r.plate, trip_id: null, round_no: 1, shipment_no: null, dman: '', work_started_at: null, work_ended_at: null, arrive: null, money: null, stores: [] };
       days.set(k, d);
     }
     d.stores.push(out(r));
   }
-  const list = [...days.values()].sort((a, b) => b.date.localeCompare(a.date) || a.plate.localeCompare(b.plate, 'th'));
+  const list = [...days.values()].sort((a, b) => b.date.localeCompare(a.date) || a.plate.localeCompare(b.plate, 'th') || a.round_no - b.round_no);
   return json({ from, to, money, arrive, days: list });
 }
 

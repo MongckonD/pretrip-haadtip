@@ -2,7 +2,8 @@
  * Time activities → บันทึกเวลาการทำงาน (/time-activities/work): the work clock of today's vehicle team:
  *   1. vehicle / D-Man (from today's vehicle check) and "เริ่มการทำงาน" — the press is the start time
  *   2. end of the day: live timer and "จบงาน / หยุดเวลาทำงาน"
- * Start and end are stamped by the server (trip_activities.work_started_at / work_ended_at), one record per vehicle per day.
+ * Start and end are stamped by the server (trip_activities.work_started_at / work_ended_at), one record per round (shipment):
+ * after "จบงาน" of a round, a new เลข Shipment added on the vehicle check page makes the next round ready to start.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { ConfirmButton } from '../components/ConfirmButton';
@@ -52,8 +53,15 @@ export function TimeActivitiesPage({ goVehicle }: { goVehicle?: () => void }) {
   }, [day, toast]);
   useEffect(() => { reload(); }, [reload]);
 
-  // today's work record of the selected vehicle (exists once "เริ่มการทำงาน" was pressed)
-  const trip = check ? records.find((r) => r.plate === check.plate) : undefined;
+  // the rounds (shipments) of the selected vehicle today: the newest work record, unless it ended and the next
+  // round's เลข Shipment is already there → that round is ready to start (no record yet)
+  const mine = check ? records.filter((r) => r.plate === check.plate).sort((a, b) => (a.round_no ?? 1) - (b.round_no ?? 1)) : [];
+  const lastTrip = mine[mine.length - 1];
+  const ships = check?.shipments ?? [];
+  const nextShip = lastTrip?.work_ended_at ? ships.find((s) => s.round === (lastTrip.round_no ?? 1) + 1) : undefined;
+  const trip = nextShip ? undefined : lastTrip;
+  const round = trip ? (trip.round_no ?? 1) : nextShip ? nextShip.round : 1;
+  const shipNo = trip ? trip.shipment_no : nextShip ? nextShip.no : ships.find((s) => s.round === 1)?.no;
   const running = !!trip && !trip.work_ended_at;
   // the running clock is shown only in the old layout (workStamp: time stamps only, no ticking)
   useTick(running && !FEATURES.workStamp);
@@ -67,7 +75,7 @@ export function TimeActivitiesPage({ goVehicle }: { goVehicle?: () => void }) {
   async function start() {
     if (!check) return;
     setBusy(true);
-    try { await startWork(check.plate); toast('เริ่มจับเวลาการทำงานแล้ว'); await reload(); }
+    try { await startWork(check.plate); toast(`เริ่มจับเวลาการทำงานรอบที่ ${round} แล้ว`); await Promise.all([reload(), reloadChecks()]); }
     catch (e) { toast('เริ่มการทำงานไม่สำเร็จ: ' + errMsg(e)); }
     finally { setBusy(false); }
   }
@@ -76,7 +84,7 @@ export function TimeActivitiesPage({ goVehicle }: { goVehicle?: () => void }) {
     if (!trip) return;
     setBusy(true);
     setEndBlocked('');
-    try { await endWork(trip.id); toast('จบงานแล้ว บันทึกเวลาทำงานเรียบร้อย'); await reload(); }
+    try { await endWork(trip.id); toast('จบงานแล้ว บันทึกเวลาทำงานเรียบร้อย'); await Promise.all([reload(), reloadChecks()]); }
     catch (e) {
       const m = errMsg(e);
       if (m.includes('จับเวลาร้าน')) setEndBlocked(m);
@@ -108,6 +116,13 @@ export function TimeActivitiesPage({ goVehicle }: { goVehicle?: () => void }) {
           <RefreshButton onRefresh={refresh} />
         </div>
         <CheckPicker checks={checks} selId={selId} onPick={setSelId} />
+        {(shipNo || round > 1) && (
+          <div className="ship-now" role="status">
+            <span>รอบที่ <b>{round}</b></span>
+            <span>Shipment <b className="mono">{shipNo || '–'}</b></span>
+            {mine.length > 1 || nextShip ? <span className="note">วันนี้ {Math.max(mine.length, round)} รอบ</span> : null}
+          </div>
+        )}
         <div className="form-head">
           <div className="fields c4">
             <ReadOnlyField label="วันที่" value={thaiDay(now)} />
@@ -149,6 +164,12 @@ export function TimeActivitiesPage({ goVehicle }: { goVehicle?: () => void }) {
           <button className="btn work-btn start" type="button" disabled={busy || !check} onClick={start}>
             ▶ เริ่มการทำงาน
           </button>
+        )}
+        {trip?.work_ended_at && !nextShip && (
+          <div className="note ship-next">
+            มีส่งรอบต่อไปวันนี้? เพิ่มเลข Shipment รอบที่ {round + 1} ที่หน้า "ตรวจรถ"
+            {goVehicle && <button className="btn ghost sm" type="button" onClick={goVehicle}>ไปหน้าตรวจรถ</button>}
+          </div>
         )}
         {/* DEV ONLY (development build): wipe today's start / end to test again — never shown on the live site */}
         {import.meta.env.DEV && trip && (

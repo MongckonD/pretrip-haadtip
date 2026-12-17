@@ -110,8 +110,12 @@ function newSession(userId) {
        VALUES (${q(hash)}, ${q(userId)}, strftime('%Y-%m-%dT%H:%M:%fZ','now','+2 hours'), ${q(UA)})`);
   return token;
 }
+/** a fresh เลข Shipment (digits, never used before) for every vehicle check the tests send (migration 0043) */
+let shipSeq = 0;
+const newShipment = () => `9${Date.now()}${String(++shipSeq).padStart(3, '0')}`;
 function api(token) {
   return async (method, path, body) => {
+    if (method === 'POST' && path === '/api/vehicle-inspections' && body && body.shipment === undefined) body = { ...body, shipment: newShipment() };
     const r = await fetch(BASE + path, {
       method,
       headers: { cookie: `__Host-pt_session=${token}`, 'content-type': 'application/json', origin: BASE, 'x-requested-with': 'pretrip' },
@@ -177,6 +181,7 @@ function cleanup() {
   sql(`DELETE FROM trip_activities WHERE vehicle_id IN (SELECT id FROM vehicles WHERE plate LIKE 'ZT-%');
        DELETE FROM ppe_inspections WHERE employee_id LIKE 'ZT-%';
        DELETE FROM store_photos WHERE vehicle_id IN (SELECT id FROM vehicles WHERE plate LIKE 'ZT-%');
+       DELETE FROM shipments WHERE vehicle_id IN (SELECT id FROM vehicles WHERE plate LIKE 'ZT-%');
        ${ids ? `DELETE FROM vehicle_inspections WHERE id IN (${ids});` : ''}
        -- the fixed test ids, from any day (a run left on another day would block today's insert)
        DELETE FROM vehicle_inspections WHERE id = 'zt-other-team';
@@ -762,8 +767,8 @@ async function mileageTests(admin, staffToken, otherToken) {
   r = await staff('POST', endPath, {});
   check('staff cannot use admin "จบงานแทน" (403)', r.st === 403, r);
   // the only rule: a store whose timer still runs
-  sql(`INSERT INTO store_photos (id, photo_date, vehicle_id, vehicle_inspection_id, taken_at, started_at)
-       VALUES ('zt-m2-store', ${q(TODAY)}, 'zt-veh-m2', 'zt-m2-check', ${q(new Date().toISOString())}, ${q(new Date().toISOString())})`);
+  sql(`INSERT INTO store_photos (id, photo_date, vehicle_id, vehicle_inspection_id, taken_at, started_at, trip_activity_id)
+       VALUES ('zt-m2-store', ${q(TODAY)}, 'zt-veh-m2', 'zt-m2-check', ${q(new Date().toISOString())}, ${q(new Date().toISOString())}, 'zt-m2-trip')`);
   r = await admin('POST', endPath, {});
   check('a store still being timed keeps it refused (409)', r.st === 409 && /จับเวลาค้าง/.test(r.j?.error ?? ''), r);
   // end time = the team's last saved time that day (here the store's timer stop), not the moment the admin presses
@@ -1041,6 +1046,113 @@ async function helper3Tests() {
        ${locks.map((l) => l.sql + ';').join('\n')}`);
   check('… delete locks are back after the test', sql(`SELECT count(*) n FROM sqlite_master WHERE type = 'trigger'
     AND name IN ('trg_vi_lock_delete', 'trg_vir_lock_delete', 'trg_vip_lock_delete')`)[0].n === 3);
+}
+
+/** shipment rounds (migration 0043): เลข Shipment on the vehicle check, a 2nd round = a whole new work round */
+async function shipmentTests(admin) {
+  section('shipment rounds (2 rounds a day)');
+  sql(`INSERT INTO vehicles (id, plate, type, active) VALUES ('zt-veh-s1', 'ZT-S1', 'ทดสอบ', 1), ('zt-veh-s2', 'ZT-S2', 'ทดสอบ', 1);
+       INSERT INTO employees (id, name, role, active) VALUES ('ZT-S1A', 'ZT Ship D-Man', 'D-Man', 1), ('ZT-S2A', 'ZT Ship D-Man 2', 'D-Man', 1);
+       INSERT INTO users (id, display_name, role, employee_id, password_hash) VALUES
+         ('zt-s1a', 'ZT Ship D-Man', 'user', 'ZT-S1A', 'pbkdf2-sha256$1$zt$zt'), ('zt-s2a', 'ZT Ship D-Man 2', 'user', 'ZT-S2A', 'pbkdf2-sha256$1$zt$zt');
+       INSERT INTO user_consents (user_id, version) VALUES ('zt-s1a', '2026-11-17'), ('zt-s2a', '2026-11-17');`);
+  const s1 = api(newSession('zt-s1a')), s2 = api(newSession('zt-s2a'));
+  const no1 = newShipment(), no2 = newShipment();
+  const body = (extra = {}) => ({ dman: 'ZT-S1A', h1: '', h2: '', h3: '', plate: 'ZT-S1', mileage: '1000', note: '',
+    results: allPass(), photos: {}, defects: {}, ...extra });
+  let r = await s1('POST', '/api/vehicle-inspections', body({ shipment: '' }));
+  check('a check without เลข Shipment is refused (400)', r.st === 400 && /Shipment/.test(r.j?.error ?? ''), r);
+  r = await s1('POST', '/api/vehicle-inspections', body({ shipment: '12A45' }));
+  check('เลข Shipment with a letter is refused (400)', r.st === 400 && /ตัวเลข/.test(r.j?.error ?? ''), r);
+  r = await s1('POST', '/api/vehicle-inspections', body({ shipment: no1 }));
+  check('a check saves with its เลข Shipment (round 1)', r.st === 200, r);
+  const checkId = r.j?.id;
+  r = await s2('POST', '/api/vehicle-inspections', body({ dman: 'ZT-S2A', plate: 'ZT-S2', shipment: no1 }));
+  check('the same เลข Shipment on another vehicle is refused (409)', r.st === 409 && r.j?.error?.includes(no1), r);
+  r = await s1('POST', '/api/vehicle-inspections', body({ id: checkId, shipment: no2 }));
+  check('sending the check again changes round 1\'s number (no new round)', r.st === 200
+    && sql(`SELECT group_concat(shipment_no) s FROM shipments WHERE vehicle_inspection_id = ${q(checkId)}`)[0]?.s === no2, r);
+  const no3 = newShipment();
+  r = await s1('POST', '/api/shipments', { plate: 'ZT-S1', shipment: no3 });
+  check('round 2 cannot be added before round 1 has started (409)', r.st === 409, r);
+
+  // round 1: start, a store, end
+  r = await s1('POST', '/api/trip-activities/start', { plate: 'ZT-S1' });
+  const t1 = r.j?.id;
+  check('round 1 starts and carries its shipment', r.st === 200 && r.j?.round_no === 1
+    && sql(`SELECT s.shipment_no n FROM trip_activities t JOIN shipments s ON s.id = t.shipment_id WHERE t.id = ${q(t1)}`)[0]?.n === no2, r);
+  r = await s1('POST', '/api/trip-activities/start', { plate: 'ZT-S1' });
+  check('starting again while round 1 runs is refused (409)', r.st === 409, r);
+  r = await s1('POST', '/api/shipments', { plate: 'ZT-S1', shipment: no3 });
+  check('round 2 cannot be added while round 1 runs (409)', r.st === 409 && /จบงานรอบที่ 1/.test(r.j?.error ?? ''), r);
+  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]);
+  const addStore = async (s) => {
+    const res = await fetch(`${BASE}/api/store-photos`, { method: 'POST', body: jpg, headers: { 'content-type': 'image/jpeg', origin: BASE, 'x-requested-with': 'pretrip', cookie: `__Host-pt_session=${s}` } });
+    return { st: res.status, j: await res.json().catch(() => null) };
+  };
+  const s1Token = newSession('zt-s1a');
+  let store1 = null;
+  if (!SWITCHES_OFF) {
+    r = await addStore(s1Token);
+    store1 = r.j?.id;
+    if (store1) created.storePhotos.push(store1);
+    check('a store in round 1 belongs to round 1', r.st === 201
+      && sql(`SELECT trip_activity_id t FROM store_photos WHERE id = ${q(store1)}`)[0]?.t === t1, r);
+  }
+  giveMileage(t1);
+  r = await s1('POST', `/api/trip-activities/${t1}/end`, {});
+  check('round 1 ends', r.st === 200, r);
+  r = await s1('POST', '/api/trip-activities/start', { plate: 'ZT-S1' });
+  check('round 2 cannot start without its เลข Shipment (409)', r.st === 409 && /Shipment/.test(r.j?.error ?? ''), r);
+  r = await s1('POST', '/api/shipments', { plate: 'ZT-S1', shipment: no2 });
+  check('round 2 cannot reuse a used เลข Shipment (409)', r.st === 409, r);
+  r = await s1('POST', '/api/shipments', { plate: 'ZT-S1', shipment: 'abc' });
+  check('round 2 เลข Shipment must be digits (400)', r.st === 400, r);
+  r = await s2('POST', '/api/shipments', { plate: 'ZT-S1', shipment: no3 });
+  check("another team cannot add a round to this vehicle (403)", r.st === 403, r);
+  r = await s1('POST', '/api/shipments', { plate: 'ZT-S1', shipment: no3 });
+  check('round 2 is added after round 1 ended', r.st === 201 && r.j?.round_no === 2, r);
+  r = await s1('POST', '/api/shipments', { plate: 'ZT-S1', shipment: newShipment() });
+  check('round 3 cannot be added before round 2 starts (409)', r.st === 409, r);
+
+  // round 2: a new work record with its own stores
+  r = await s1('POST', '/api/trip-activities/start', { plate: 'ZT-S1' });
+  const t2 = r.j?.id;
+  check('round 2 starts as a new work record', r.st === 200 && r.j?.round_no === 2 && t2 && t2 !== t1, r);
+  if (!SWITCHES_OFF) {
+    r = await s1('GET', '/api/store-photos');
+    check("the store page shows round 2 (its shipment, none of round 1's stores)", r.st === 200 && r.j?.work?.round_no === 2
+      && r.j?.work?.shipment_no === no3 && !(r.j?.rows ?? []).some((x) => x.id === store1), r.j?.work);
+    r = await addStore(s1Token);
+    if (r.j?.id) created.storePhotos.push(r.j.id);
+    check('a store in round 2 belongs to round 2', r.st === 201 && sql(`SELECT trip_activity_id t FROM store_photos WHERE id = ${q(r.j?.id)}`)[0]?.t === t2, r);
+    // round 1's store is locked now (its round ended)
+    r = await s1('PATCH', `/api/store-photos/${store1}`, { store_type: null, cases: 3 });
+    check("round 1's store cannot change once round 1 ended (409)", r.st === 409, r);
+    r = await s1('GET', `/api/trip-activities/${t2}/return-mileage`);
+    check("round 2's start mileage = round 1's return mileage", r.st === 200 && r.j?.start_mileage === 9999999, r.j);
+  }
+  // lists
+  r = await s1('GET', `/api/vehicle-inspections?date=${TODAY}`);
+  const row = r.j?.find?.((x) => x.id === checkId);
+  check('the vehicle check lists both rounds with their numbers', row?.shipments?.length === 2 && row.shipments[0].no === no2
+    && row.shipments[1].no === no3 && !!row.shipments[0].ended && !row.shipments[1].ended, row?.shipments);
+  r = await admin('GET', `/api/trip-activities?date=${TODAY}`);
+  const mine = (r.j ?? []).filter((x) => x.plate === 'ZT-S1');
+  check('work records: one per round, with round and shipment', mine.length === 2 && mine.some((x) => x.round_no === 2 && x.shipment_no === no3), mine);
+  if (!SWITCHES_OFF) {
+    r = await admin('GET', `/api/admin/store-log?from=${TODAY}&to=${TODAY}`);
+    const days = (r.j?.days ?? []).filter((d) => d.plate === 'ZT-S1');
+    check('home table: one row per shipment', days.length === 2 && days[0].shipment_no === no2 && days[1].shipment_no === no3
+      && days[0].stores.length === 1 && days[1].stores.length === 1, days.map((d) => ({ s: d.shipment_no, r: d.round_no, n: d.stores.length })));
+  }
+  // database rules
+  let e = dbErr(`INSERT INTO shipments (ship_date, vehicle_id, vehicle_inspection_id, round_no, shipment_no) VALUES (${q(TODAY)}, 'zt-veh-s1', ${q(checkId)}, 3, '12x')`);
+  check('the database refuses a เลข Shipment that is not digits', /CHECK constraint/i.test(e), e);
+  e = dbErr(`INSERT INTO shipments (ship_date, vehicle_id, vehicle_inspection_id, round_no, shipment_no) VALUES (${q(TODAY)}, 'zt-veh-s1', ${q(checkId)}, 5, ${q(newShipment())})`);
+  check('the database refuses a round without the round before it', e.includes('SHIPMENT_ROUND'), e);
+  e = dbErr(`INSERT INTO trip_activities (activity_date, vehicle_id, dman_id, work_started_at, round_no) VALUES (${q(TODAY)}, 'zt-veh-s1', 'ZT-S1A', ${q(new Date().toISOString())}, 2)`);
+  check('the database refuses a 2nd work record for the same round', /UNIQUE/i.test(e), e);
 }
 
 async function vehicleTests(admin) {
@@ -1364,6 +1476,7 @@ async function main() {
   await firstPasswordTests(admin);
   await vehicleTests(admin);
   await helper3Tests();
+  await shipmentTests(admin);
   await branchTests(admin);
   await teamDeleteTests();
 }

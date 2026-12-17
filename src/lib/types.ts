@@ -74,6 +74,8 @@ export interface VehicleInspection {
   updated_by_name?: string | null;
   /** เลขไมล์กลับถึงสาขา switch on: that day's work record (null = not started) and the return reading (null = not saved) */
   trip?: { id: string; work_started_at: string | null; work_ended_at: string | null } | null;
+  /** เลข Shipment of each round that day (round 1 comes with the check), with that round's work clock */
+  shipments?: ShipmentRound[];
   /** switch ppeFirst: every crew member's PPE saved that day (false = not sent to the admin yet) */
   ppe_done?: boolean;
   ret?: ReturnMileage | null;
@@ -96,6 +98,9 @@ export interface PpeInspection {
   team_photo?: string | null;
 }
 
+/** one delivery round (เลข Shipment) of a vehicle check; trip = its work record (null = not started) */
+export interface ShipmentRound { round: number; no: string; trip: string | null; started: string | null; ended: string | null }
+
 export interface VehicleForm {
   id: string | null;
   date: string;
@@ -104,6 +109,8 @@ export interface VehicleForm {
   h1: string;
   h2: string;
   h3: string;
+  /** เลข Shipment of round 1 (digits only, required) */
+  shipment: string;
   plate: string;
   mileage: string;
   note: string;
@@ -134,6 +141,9 @@ export interface TripActivity {
   work_started_at: string;
   work_ended_at?: string | null;
   work_minutes?: number | null;
+  /** round of the day (1, 2 …) and its เลข Shipment (null for a record made before shipments existed) */
+  round_no?: number;
+  shipment_no?: string | null;
 }
 
 
@@ -195,6 +205,9 @@ export interface StoreLogDay {
   date: string;
   plate: string;
   trip_id: string | null;
+  /** round of the day and its เลข Shipment (one row per shipment) */
+  round_no?: number;
+  shipment_no?: string | null;
   /** D-Man of that work day */
   dman: string;
   work_started_at: string | null;
@@ -211,6 +224,6 @@ export interface StorePhotoDay {
   /** today's vehicle check of my team (null = no check yet → cannot add) */
   check: { id: string; plate: string } | null;
   /** that vehicle's work today (box บันทึกก่อนออกงาน): stores only after เริ่มการทำงาน and until จบงาน */
-  work: { started_at: string | null; ended_at: string | null } | null;
+  work: { started_at: string | null; ended_at: string | null; round_no?: number | null; shipment_no?: string | null } | null;
   rows: StorePhoto[];
 }

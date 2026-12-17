@@ -154,10 +154,16 @@ function requireMileage(env: Env) {
   if (env.FEATURE_RETURN_MILEAGE !== '1') throw notFound('ไม่พบ API นี้');
 }
 
-/** the morning vehicle check's mileage of this work day (null when unknown) */
+/**
+ * the mileage this round started from (null when unknown): round 1 = the morning vehicle check's mileage,
+ * a later round = the return mileage of the round before it (falling back to the morning check)
+ */
 async function startMileage(env: Env, tripId: string) {
   const r = await env.DB.prepare(
-    `SELECT vi.mileage FROM trip_activities t
+    `SELECT coalesce((SELECT rm.mileage FROM trip_activities p JOIN trip_return_mileages rm ON rm.trip_activity_id = p.id
+                       WHERE p.activity_date = t.activity_date AND p.vehicle_id = t.vehicle_id AND p.round_no = t.round_no - 1),
+                     vi.mileage) AS mileage
+       FROM trip_activities t
        LEFT JOIN vehicle_inspections vi ON vi.id = coalesce(t.vehicle_inspection_id,
          (SELECT id FROM vehicle_inspections WHERE inspect_date = t.activity_date AND vehicle_id = t.vehicle_id))
       WHERE t.id = ?1`,
@@ -193,7 +199,7 @@ export async function saveReturnMileage({ env, actor, params, req }: Ctx) {
   const mileage = optMileage(b.mileage);
   if (mileage === null) throw bad('กรอกเลขไมล์');
   const start = await startMileage(env, t.id);
-  if (start != null && mileage < start) throw bad(`เลขไมล์น้อยกว่าตอนตรวจรถเช้า (${start.toLocaleString('en-US')})`);
+  if (start != null && mileage < start) throw bad(`เลขไมล์น้อยกว่าตอนเริ่มรอบนี้ (${start.toLocaleString('en-US')})`);
   const old = await env.DB.prepare(`SELECT r2_key FROM trip_return_mileages WHERE trip_activity_id = ?1`)
     .bind(t.id).first<{ r2_key: string }>();
   let photo = old?.r2_key ?? null;

@@ -12,6 +12,7 @@ import { ConfirmButton } from '../components/ConfirmButton';
 import { ComboText } from '../components/Fields';
 import { useMaster } from '../components/MasterContext';
 import { useToast } from '../components/Toast';
+import { mergeRounds } from '../lib/trips';
 import { adminEndWork, listPpeInspections, listTripActivities, listVehicleInspections, setVehicleApproval, withBranch } from '../lib/api';
 import { BranchFilterField } from '../components/BranchesPanel';
 import { FEATURES } from '../lib/features';
@@ -67,7 +68,7 @@ function useRangeData(from: string, to: string, branch: number | null) {
     const opts = { from, to };
     try {
       const [veh, ppe, trips] = await withBranch(branch, () => Promise.all([listVehicleInspections(opts), listPpeInspections(opts), listTripActivities(opts)]));
-      setData({ veh, ppe, trips });
+      setData({ veh, ppe, trips: mergeRounds(trips) }); // a day's shipment rounds as one work day
     } catch (e) { setError(errMsg(e)); }
   }, [from, to, branch]);
   useEffect(() => { setData(null); load(); }, [load]);
@@ -227,7 +228,7 @@ function HoursDialog({ from: from0, to: to0, branch, onClose }: { from: string; 
     let alive = true;
     setData(null); setError('');
     withBranch(branch, () => Promise.all([listVehicleInspections(range), listTripActivities(range)]))
-      .then(([veh, trips]) => { if (alive) setData({ veh, trips }); })
+      .then(([veh, trips]) => { if (alive) setData({ veh, trips: mergeRounds(trips) }); })
       .catch((e) => { if (alive) setError(errMsg(e)); });
     return () => { alive = false; };
   }, [range, branch]);

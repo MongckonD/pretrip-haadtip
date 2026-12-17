@@ -1130,3 +1130,18 @@ tr.pick:hover td { background: var(--soft); }
 .imp-branch select { width: auto; max-width: 240px; }
 .cfg-row.br { padding-block: 5px; }
 .cfg-row.br input { padding-block: 6px; min-height: 0; height: 34px; }
+
+/* ---------- รอบส่ง (Shipment) on the vehicle check summary ---------- */
+.ship-box { margin-top: 14px; }
+.ship-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.ship-list li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--line, #e3e3e3); border-radius: 10px; }
+.ship-round { color: var(--muted, #666); min-width: 3.5em; }
+.ship-list b { font-size: 1.05em; letter-spacing: .02em; }
+.ship-list .pill { margin-left: auto; }
+.ship-add { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-top: 10px; }
+.ship-add label { flex: 1 1 200px; display: grid; gap: 4px; }
+.ship-add .btn { flex: 0 0 auto; }
+.ship-tag { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: var(--chip, #eef3ff); font-size: .85em; }
+.ship-now { display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; margin: 4px 0 10px; padding: 8px 12px; border-radius: 10px; background: #F3F6FF; border: 1px solid #D9E2FF; }
+.ship-now b { font-size: 1.1em; }
+.ship-next { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }

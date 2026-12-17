@@ -9,7 +9,7 @@ import { ConfirmButton } from '../components/ConfirmButton';
 import { CheckCircleIcon, HourglassIcon, XCircleIcon } from '../components/Icons';
 import { RefreshButton } from '../components/RefreshButton';
 import { useToast } from '../components/Toast';
-import { listVehicleInspections, removePhotos, saveVehicleInspection, uploadPhoto } from '../lib/api';
+import { addShipment, isTestMode, listVehicleInspections, removePhotos, saveVehicleInspection, uploadPhoto } from '../lib/api';
 import { shrinkImage } from '../lib/image';
 import type { VehicleForm, VehicleInspection, VehResult } from '../lib/types';
 import { countBy, errMsg, nowTime, pad2, today } from '../lib/utils';
@@ -21,7 +21,7 @@ const VEH_OPTS = [
 ];
 
 const blankForm = (keep?: Partial<VehicleForm>): VehicleForm => ({
-  id: null, date: today(), time: nowTime(), dman: '', h1: '', h2: '', h3: '',
+  id: null, date: today(), time: nowTime(), dman: '', h1: '', h2: '', h3: '', shipment: '',
   plate: '', mileage: '', note: '', results: {}, photos: {}, defects: {}, ...keep,
 });
 
@@ -29,6 +29,7 @@ const blankForm = (keep?: Partial<VehicleForm>): VehicleForm => ({
 const formFrom = (r: VehicleInspection): VehicleForm => ({
   id: r.id, date: r.inspect_date, time: (r.inspect_time ?? '').slice(0, 5),
   dman: r.dman_id, h1: r.helper1_id ?? '', h2: r.helper2_id ?? '', h3: r.helper3_id ?? '',
+  shipment: r.shipments?.find((s) => s.round === 1)?.no ?? '',
   plate: r.plate, mileage: r.mileage == null ? '' : String(r.mileage), note: r.note ?? '',
   results: Object.fromEntries(Object.entries(r.results ?? {}).map(([k, v]) => [Number(k), v])) as VehicleForm['results'],
   photos: { ...(r.photos ?? {}) },
@@ -52,7 +53,7 @@ const writeDraft = (key: string, d: Draft | null) => {
   try { if (d) localStorage.setItem(key, JSON.stringify(d)); else localStorage.removeItem(key); } catch { /* storage unavailable */ }
 };
 /** something was filled in (an untouched form is not worth keeping) */
-const hasInput = (f: VehicleForm) => !!(f.plate || f.mileage || f.note || f.dman || f.h1 || f.h2 || f.h3
+const hasInput = (f: VehicleForm) => !!(f.plate || f.mileage || f.shipment || f.note || f.dman || f.h1 || f.h2 || f.h3
   || Object.keys(f.results).length || Object.keys(f.photos).length);
 
 /** sessionStorage: the sent check being fixed, so coming back to the tab reopens the fix instead of the summary */
@@ -264,6 +265,8 @@ function VehicleForm({ onSaved: setSummary, initial, onCancelEdit }: {
     if (new Set(crew).size !== crew.length) return toast('D-Man และ Helper ต้องเป็นคนละคนกัน');
     // the mileage every time; every item answered (first send and every fix)
     if (!f.mileage.trim()) { document.getElementById('v-mileage')?.focus(); return toast('กรอกเลขไมล์ก่อนส่ง'); }
+    if (!(f.shipment ?? '').trim()) { document.getElementById('v-shipment')?.focus(); return toast('กรอกเลข Shipment ก่อนส่ง'); }
+    if (!/^\d{1,20}$/.test(f.shipment.trim())) { document.getElementById('v-shipment')?.focus(); return toast('เลข Shipment ใช้ได้เฉพาะตัวเลข'); }
     const missing = items.filter((it) => f.results[it.item_no] === undefined).map((it) => it.item_no);
     if (missing.length) {
       document.getElementById(`check-${missing[0]}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -314,6 +317,12 @@ function VehicleForm({ onSaved: setSummary, initial, onCancelEdit }: {
           <ReadOnlyField label="เวลาตรวจ" value={thaiClock(now)} />
           <label>ทะเบียนรถ<PlateInput id="v-plate" value={f.plate} onChange={(v) => set('plate', v)} /></label>
           <label><span>เลขไมล์ <em className="req">*</em></span><input id="v-mileage" inputMode="numeric" placeholder="เช่น 125000" value={f.mileage} onChange={(e) => set('mileage', e.target.value)} /></label>
+        </div>
+        <div className="fields c4">
+          {/* เลข Shipment = the delivery round (รอบบิล): required, digits only; round 2+ is added after "จบงาน" of the round before */}
+          <label><span>เลข Shipment <em className="req">*</em></span>
+            <input id="v-shipment" inputMode="numeric" autoComplete="off" placeholder="ตัวเลขเท่านั้น" maxLength={20}
+              value={f.shipment ?? ''} onChange={(e) => set('shipment', e.target.value.replace(/\D/g, ''))} /></label>
         </div>
         <div className="field-group">ทีมงาน</div>
         <div className="fields c4 team">
@@ -460,6 +469,8 @@ function CheckSummary({ r, onPpe, onEdit, onRefresh }: {
         {crew && <><dt>Helper</dt><dd>{crew}</dd></>}
       </dl>
 
+      <ShipmentRounds r={r} onAdded={onRefresh} />
+
       <div className="sum-counts">
         <div className="sum-count pass"><b>{r.pass_count}</b><span>Pass · ผ่าน</span></div>
         <div className="sum-count fail"><b>{r.fail_count}</b><span>Fail · ไม่ผ่าน</span></div>
@@ -487,5 +498,63 @@ function CheckSummary({ r, onPpe, onEdit, onRefresh }: {
         {!r.rejected_at && onEdit && <button className="btn ghost" onClick={onEdit}>แก้ไขการตรวจคันนี้</button>}
       </div>
     </section>
+  );
+}
+
+/**
+ * เลข Shipment of each round today, and "เพิ่มรอบส่งใหม่" once the last round has ended (จบงาน):
+ * a second delivery the same day is a whole new round (its own shipment, work start / end, stores, mileage).
+ */
+function ShipmentRounds({ r, onAdded }: { r: VehicleInspection; onAdded: () => Promise<void> }) {
+  const toast = useToast();
+  const [no, setNo] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (isTestMode) return null;
+  const rounds = r.shipments ?? [];
+  const last = rounds[rounds.length - 1];
+  const isToday = r.inspect_date === today();
+  // a new round may be added only after the last round was started and ended
+  const canAdd = isToday && !!last?.ended;
+
+  async function add() {
+    if (!/^\d{1,20}$/.test(no)) return toast('เลข Shipment ใช้ได้เฉพาะตัวเลข');
+    setBusy(true);
+    try {
+      const s = await addShipment(r.plate, no);
+      toast(`เพิ่มรอบที่ ${s.round_no} แล้ว · ไปกด "เริ่มการทำงาน" ที่หน้าบันทึกก่อนออกงาน`);
+      setNo('');
+      await onAdded();
+    } catch (e) { toast('เพิ่มรอบส่งไม่สำเร็จ: ' + errMsg(e)); }
+    finally { setBusy(false); }
+  }
+
+  const state = (s: (typeof rounds)[number]) => (s.ended ? 'จบงานแล้ว' : s.started ? 'กำลังทำงาน' : 'ยังไม่เริ่มงาน');
+  return (
+    <div className="ship-box">
+      <h3 className="sum-sub">รอบส่ง (Shipment)</h3>
+      {rounds.length ? (
+        <ul className="ship-list">
+          {rounds.map((s) => (
+            <li key={s.round}>
+              <span className="ship-round">รอบ {s.round}</span>
+              <b className="mono">{s.no}</b>
+              <span className={`pill ${s.ended ? 'p' : s.started ? 'x' : ''}`}>{state(s)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="note flush-note">ยังไม่มีเลข Shipment · กด "แก้ไขการตรวจคันนี้" แล้วกรอกเลข Shipment</p>}
+      {canAdd ? (
+        <div className="ship-add">
+          <label><span>เลข Shipment รอบที่ {(last?.round ?? 0) + 1}</span>
+            <input inputMode="numeric" autoComplete="off" placeholder="ตัวเลขเท่านั้น" maxLength={20}
+              value={no} onChange={(e) => setNo(e.target.value.replace(/\D/g, ''))} /></label>
+          <button className="btn" type="button" disabled={busy || !no} onClick={add}>+ เพิ่มรอบส่งใหม่</button>
+        </div>
+      ) : isToday && last && !last.started ? (
+        <p className="note flush-note">รอบที่ {last.round}: กด "เริ่มการทำงาน" ที่หน้าบันทึกก่อนออกงาน (เมนู Time)</p>
+      ) : isToday && last && !last.ended && (
+        <p className="note flush-note">มีส่งรอบต่อไป? จบงานรอบที่ {last.round} ก่อน แล้วกลับมาเพิ่มเลข Shipment รอบใหม่ที่นี่</p>
+      )}
+    </div>
   );
 }

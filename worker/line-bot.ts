@@ -322,7 +322,7 @@ const thHM = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 7 * 3600_
 async function loadWork(env: Env, date: string): Promise<WorkDay> {
   const [trips, stores, vehicles] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT t.vehicle_id AS v, v.plate, coalesce(nullif(e.name, ''), t.dman_id) AS dman,
+      `SELECT t.id, t.round_no AS r, t.vehicle_id AS v, v.plate, coalesce(nullif(e.name, ''), t.dman_id) AS dman,
               t.work_started_at AS s, t.work_ended_at AS e, a.arrived_at AS a, m.handed_at AS m
        FROM trip_activities t JOIN vehicles v ON v.id = t.vehicle_id
        LEFT JOIN employees e ON e.id = t.dman_id
@@ -332,12 +332,12 @@ async function loadWork(env: Env, date: string): Promise<WorkDay> {
     ).bind(date),
     // arrival at a store = its store-front photo (as the admin store log); cancelled stores are only counted
     env.DB.prepare(
-      `SELECT vehicle_id AS v,
+      `SELECT trip_activity_id AS v,
               sum(cancelled_at IS NULL) AS n, sum(cancelled_at IS NOT NULL) AS c,
               min(CASE WHEN cancelled_at IS NULL THEN taken_at END) AS f,
               max(CASE WHEN cancelled_at IS NULL THEN taken_at END) AS l,
               max(CASE WHEN cancelled_at IS NULL AND started_at IS NOT NULL AND ended_at IS NULL THEN started_at END) AS o
-       FROM store_photos WHERE photo_date = ?1 GROUP BY vehicle_id`,
+       FROM store_photos WHERE photo_date = ?1 GROUP BY trip_activity_id`,
     ).bind(date),
     env.DB.prepare(
       `SELECT plate FROM vehicles WHERE active = 1
@@ -345,14 +345,14 @@ async function loadWork(env: Env, date: string): Promise<WorkDay> {
     ).bind(date),
   ]);
   const st = new Map((stores.results as { v: string; n: number; c: number; f: string | null; l: string | null; o: string | null }[]).map((x) => [x.v, x]));
-  const work = (trips.results as { v: string; plate: string; dman: string; s: string | null; e: string | null; a: string | null; m: string | null }[]).map((t): Work => {
-    const x = st.get(t.v);
+  const work = (trips.results as { id: string; r: number; v: string; plate: string; dman: string; s: string | null; e: string | null; a: string | null; m: string | null }[]).map((t): Work => {
+    const x = st.get(t.id); // stores of this round (shipment)
     return {
-      plate: t.plate, dman: t.dman, start: thHM(t.s), end: thHM(t.e), arrive: thHM(t.a), money: thHM(t.m),
+      plate: t.r > 1 ? `${t.plate} รอบ${t.r}` : t.plate, dman: t.dman, start: thHM(t.s), end: thHM(t.e), arrive: thHM(t.a), money: thHM(t.m),
       stores: x?.n ?? 0, cancelled: x?.c ?? 0, first: thHM(x?.f ?? null), last: thHM(x?.l ?? null), atStore: t.e ? null : thHM(x?.o ?? null),
     };
   });
-  const started = new Set(work.map((w) => w.plate));
+  const started = new Set((trips.results as { plate: string }[]).map((t) => t.plate));
   const notStarted = (vehicles.results as { plate: string }[]).map((v) => v.plate).filter((p) => !started.has(p)).sort((a, b) => a.localeCompare(b, 'th'));
   return { date, work, notStarted };
 }

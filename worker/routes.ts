@@ -4,7 +4,7 @@ import { assertBranch, branchName, branchSql, inBranch, isCentral, targetBranch 
 import { HttpError, bad, conflict, forbidden, json, notFound, readJson } from './http';
 import {
   PHOTO_KEY_RE, bool, employeeId, isDate, isMonth, monthBounds, obj, optEmployeeId,
-  optMileage, nowTimeTH, photoKey, photoPlate, plate, reqDate, str, text, todayTH,
+  optMileage, nowTimeTH, shipmentNo, photoKey, photoPlate, plate, reqDate, str, text, todayTH,
 } from './validate';
 
 export interface Env {
@@ -343,6 +343,9 @@ function vehOut(r: Row) {
     photo_count: r.photo_count, overall_result: r.overall_result, photo_status: r.photo_status,
     completeness: r.completeness, declared_result: r.declared_result, result_mismatch: r.result_mismatch,
     source: r.source,
+    // เลข Shipment of each round (migration 0043), oldest round first, with that round's work clock
+    shipments: parse<{ round: number; no: string; trip: string | null; started: string | null; ended: string | null }[]>(r.shipments, [])
+      .sort((a, b) => a.round - b.round),
     approved_by: r.approved_by, approved_at: r.approved_at,
     created_by: r.created_by, updated_by: r.updated_by, created_at: r.created_at, updated_at: r.updated_at,
     created_by_name: r.created_by_name ?? null, updated_by_name: r.updated_by_name ?? null,
@@ -378,7 +381,11 @@ export async function listVehicleInspections({ env, url, actor }: Ctx) {
             vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id, vi.declared_result, vi.note, vi.source,
             vi.approved_by, vi.approved_at, vi.created_by, vi.updated_by, vi.created_at, vi.updated_at,
             vi.rejected_at, vi.rejected_by, vi.reject_reason, vi.branch_id,
-            ${userNameSql('vi.created_by')} AS created_by_name, ${userNameSql('vi.updated_by')} AS updated_by_name
+            ${userNameSql('vi.created_by')} AS created_by_name, ${userNameSql('vi.updated_by')} AS updated_by_name,
+            (SELECT json_group_array(json_object('round', s.round_no, 'no', s.shipment_no, 'trip', t2.id,
+                      'started', t2.work_started_at, 'ended', t2.work_ended_at))
+               FROM shipments s LEFT JOIN trip_activities t2 ON t2.shipment_id = s.id
+              WHERE s.vehicle_inspection_id = vi.id) AS shipments
             ${ppeFirst ? `, (SELECT count(*) FROM ppe_inspections p WHERE p.inspect_date = vi.inspect_date
                 AND p.employee_id IN (vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id)) AS ppe_count` : ''}
             ${mileage ? `, t.id AS trip_id, t.work_started_at, t.work_ended_at,
@@ -387,7 +394,8 @@ export async function listVehicleInspections({ env, url, actor }: Ctx) {
      FROM vehicle_inspections vi
      JOIN vehicles v  ON v.id = vi.vehicle_id
      JOIN employees d ON d.id = vi.dman_id
-     ${mileage ? `LEFT JOIN trip_activities t ON t.activity_date = vi.inspect_date AND t.vehicle_id = vi.vehicle_id
+     ${mileage ? `LEFT JOIN trip_activities t ON t.id = (SELECT x.id FROM trip_activities x
+                 WHERE x.activity_date = vi.inspect_date AND x.vehicle_id = vi.vehicle_id ORDER BY x.round_no DESC LIMIT 1)
      LEFT JOIN trip_return_mileages rm ON rm.trip_activity_id = t.id` : ''}
      WHERE ${f.sql.replace(/inspect_date/g, 'vi.inspect_date')}${branchSql(actor, 'vi.branch_id')}
      ORDER BY vi.inspect_date, vi.inspect_time IS NULL, vi.inspect_time, v.plate`,
@@ -470,6 +478,8 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
   if (mileage === null) throw bad('กรอกเลขไมล์ก่อนส่ง');
   const note = text(b.note, 'หมายเหตุ', 2000);
   const p = plate(b.plate);
+  // เลข Shipment of round 1 (required; the next rounds are added from the vehicle check page, POST /api/shipments)
+  const shipment = shipmentNo(b.shipment);
 
   const resultsIn = obj(b.results, 'ผลการตรวจ');
   const results: Record<string, number> = {};
@@ -573,6 +583,11 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
       LIMIT 1`,
   ).bind(date, vehicle.id, id, JSON.stringify(crew)).first<{ name: string; plate: string }>();
   if (busy) throw conflict(`${busy.name} อยู่ในทีมรถ ${busy.plate} วันนี้แล้ว`);
+  const taken = await env.DB.prepare(
+    `SELECT s.ship_date, v.plate FROM shipments s JOIN vehicles v ON v.id = s.vehicle_id
+      WHERE s.shipment_no = ?1 AND s.vehicle_inspection_id <> ?2`,
+  ).bind(shipment, id).first<{ ship_date: string; plate: string }>();
+  if (taken) throw conflict(`เลข Shipment ${shipment} ถูกใช้แล้ว (รถ ${taken.plate} วันที่ ${taken.ship_date})`);
   const { results: old } = await env.DB.prepare(INSPECTION_PHOTO_KEYS_SQL).bind(id).all<{ k: string }>();
   const oldKeys = old.map((r) => r.k);
 
@@ -610,6 +625,14 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
          rejected_at = NULL, rejected_by = NULL, reject_reason = '',
          updated_by = excluded.updated_by, updated_at = ${NOW_SQL}`,
     ).bind(id, date, time, vehicle.id, mileage, dman, h1, h2, note, actor.id, owner, h3),
+    // round 1's shipment number (kept in step with the check's day and vehicle); its work record takes it
+    env.DB.prepare(
+      `INSERT INTO shipments (ship_date, vehicle_id, vehicle_inspection_id, round_no, shipment_no, created_by, updated_by, branch_id)
+       VALUES (?1, ?2, ?3, 1, ?4, ?5, ?5, (SELECT branch_id FROM vehicles WHERE id = ?2))
+       ON CONFLICT (vehicle_inspection_id, round_no) DO UPDATE SET
+         shipment_no = excluded.shipment_no, ship_date = excluded.ship_date, vehicle_id = excluded.vehicle_id,
+         updated_by = excluded.updated_by, updated_at = ${NOW_SQL}`,
+    ).bind(date, vehicle.id, id, shipment, actor.id),
     env.DB.prepare(`DELETE FROM vehicle_inspection_results WHERE inspection_id = ?1`).bind(id),
     env.DB.prepare(
       `INSERT INTO vehicle_inspection_results (inspection_id, item_no, result, remark, photo_r2_key)
@@ -646,8 +669,12 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
     env.DB.prepare(
       `UPDATE trip_activities SET dman_id = ?2 WHERE vehicle_inspection_id = ?1 AND dman_id <> ?2`,
     ).bind(id, dman),
+    env.DB.prepare(
+      `UPDATE trip_activities SET shipment_id = (SELECT id FROM shipments WHERE vehicle_inspection_id = ?1 AND round_no = 1)
+        WHERE vehicle_inspection_id = ?1 AND round_no = 1 AND shipment_id IS NULL`,
+    ).bind(id),
     audit(env, actor, isNew ? 'create' : 'update', 'vehicle_inspections', id, {
-      date, time, plate: vehicle.plate, dman, h1, h2, mileage, note, results, photos: Object.fromEntries(photoKeys),
+      date, time, plate: vehicle.plate, dman, h1, h2, h3, shipment, mileage, note, results, photos: Object.fromEntries(photoKeys),
       defects: Object.fromEntries(resultRows.filter((r) => r.r === 2).map((r) => [r.n, { note: r.m, photo: r.p }])),
     }),
   ]);

@@ -10,6 +10,7 @@ import { RefreshButton } from '../components/RefreshButton';
 import { useEffect, useMemo, useState } from 'react';
 import { BarChart, PctBarChart } from '../components/Charts';
 import { useMaster } from '../components/MasterContext';
+import { mergeRounds } from '../lib/trips';
 import { listPpeInspections, listTripActivities, listVehicleInspections, withBranch } from '../lib/api';
 import { BranchFilterField } from '../components/BranchesPanel';
 import type { PpeInspection, TripActivity, VehicleInspection } from '../lib/types';
@@ -25,7 +26,7 @@ const pct1 = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : nu
 
 async function loadMonth(m: string, branch: number | null): Promise<Month> {
   const [veh, ppe, trips] = await withBranch(branch, () => Promise.all([listVehicleInspections({ month: m }), listPpeInspections({ month: m }), listTripActivities({ month: m })]));
-  return { veh, ppe, trips };
+  return { veh, ppe, trips: mergeRounds(trips) }; // a day's shipment rounds count as one work day
 }
 
 /** the headline numbers of one month */

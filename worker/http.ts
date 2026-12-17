@@ -53,7 +53,9 @@ export function mapDbError(e: unknown): HttpError | null {
   if (msg.includes('REJECT_STATE:')) return bad('ไม่อนุมัติต้องมีเหตุผล และอนุมัติพร้อมกันไม่ได้');
   if (msg.includes('LOCKED:')) return conflict('รายการนี้หัวหน้าอนุมัติแล้ว แก้ไขหรือลบไม่ได้');
   if (msg.includes('TRIP_VEHICLE_MISMATCH')) return conflict('บันทึกก่อนออกงานที่ผูกกับใบตรวจรถต้องเป็นวันและรถเดียวกัน');
-  if (msg.includes('UNIQUE constraint failed: trip_activities')) return conflict('รถคันนี้มีบันทึกก่อนออกงานของวันนี้แล้ว');
+  if (msg.includes('UNIQUE constraint failed: trip_activities')) return conflict('รถคันนี้เริ่มงานรอบนี้ไปแล้ว');
+  if (msg.includes('UNIQUE constraint failed: shipments.shipment_no')) return conflict('เลข Shipment นี้ถูกใช้ไปแล้ว');
+  if (msg.includes('UNIQUE constraint failed: shipments')) return conflict('รอบนี้มีเลข Shipment แล้ว');
   if (msg.includes('PPE_VEHICLE_MISMATCH')) return conflict('ใบ PPE ที่ผูกกับใบตรวจรถต้องเป็นวันและรถเดียวกัน');
   if (msg.includes('UNIQUE constraint failed: vehicle_inspections')) return conflict('รถคันนี้มีบันทึกการตรวจของวันนี้แล้ว');
   if (msg.includes('UNIQUE constraint failed: ppe_inspections')) return conflict('พนักงานคนนี้มีบันทึก PPE ของวันนี้แล้ว');

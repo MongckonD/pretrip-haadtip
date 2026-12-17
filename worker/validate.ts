@@ -65,6 +65,14 @@ export function optEmployeeId(v: unknown, label: string): string | null {
 }
 
 /** Mileage: '' / null → null, otherwise a whole number 0–9,999,999 (string or number). */
+/** เลข Shipment (migration 0043): digits only, 1–20 long, required */
+export function shipmentNo(v: unknown): string {
+  const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : '';
+  if (!s) throw bad('กรอกเลข Shipment ก่อนส่ง');
+  if (!/^\d{1,20}$/.test(s)) throw bad('เลข Shipment ใช้ได้เฉพาะตัวเลข (ไม่เกิน 20 หลัก)');
+  return s;
+}
+
 export function optMileage(v: unknown): number | null {
   if (v === undefined || v === null || v === '') return null;
   const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : '';
