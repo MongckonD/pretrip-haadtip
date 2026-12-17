@@ -990,6 +990,59 @@ async function firstPasswordTests(admin) {
 
 /* --------------------------------------------------------------- run --------------------------------------------------------------- */
 
+/** Helper 3: a vehicle check takes D-Man + up to 3 helpers (migration 0042) */
+async function helper3Tests() {
+  section('Helper 3 (team of 4)');
+  sql(`INSERT INTO vehicles (id, plate, type, active) VALUES ('zt-veh-h3', 'ZT-H3', 'ทดสอบ', 1), ('zt-veh-h3b', 'ZT-H3B', 'ทดสอบ', 1);
+       INSERT INTO employees (id, name, role, active) VALUES ('ZT-H3A', 'ZT D-Man', 'D-Man', 1), ('ZT-H3B', 'ZT Helper B', 'Helper', 1),
+         ('ZT-H3C', 'ZT Helper C', 'Helper', 1), ('ZT-H3D', 'ZT Helper D', 'Helper', 1), ('ZT-H3E', 'ZT Helper E', 'Helper', 1);
+       INSERT INTO users (id, display_name, role, employee_id, password_hash) VALUES
+         ('zt-h3a', 'ZT D-Man', 'user', 'ZT-H3A', 'pbkdf2-sha256$1$zt$zt'), ('zt-h3e', 'ZT Helper E', 'user', 'ZT-H3E', 'pbkdf2-sha256$1$zt$zt');
+       INSERT INTO user_consents (user_id, version) VALUES ('zt-h3a', '2026-11-17'), ('zt-h3e', '2026-11-17');`);
+  // staff save vehicle checks (admins cannot): the D-Man of ZT-H3, and a second team's D-Man
+  const admin = api(newSession('zt-h3a'));
+  const other = api(newSession('zt-h3e'));  const body = (extra = {}) => ({ dman: 'ZT-H3A', h1: 'ZT-H3B', h2: 'ZT-H3C', h3: 'ZT-H3D', plate: 'ZT-H3', mileage: '5000', note: '',
+    results: allPass(), photos: {}, defects: {}, ...extra });
+  let r = await admin('POST', '/api/vehicle-inspections', body({ h3: 'ZT-H3A' }));
+  check('Helper 3 cannot be the D-Man (400)', r.st === 400 && /คนละคน/.test(r.j?.error), r);
+  r = await admin('POST', '/api/vehicle-inspections', body());
+  check('a check saves with 3 helpers', r.st === 200, r);
+  const row = sql(`SELECT id, helper1_id h1, helper2_id h2, helper3_id h3 FROM vehicle_inspections WHERE vehicle_id = 'zt-veh-h3' AND inspect_date = ${q(TODAY)}`)[0];
+  check('… Helper 3 is stored', row?.h3 === 'ZT-H3D', row);
+  r = await admin('GET', `/api/vehicle-inspections?date=${TODAY}`);
+  check('… and comes back in the list', r.j?.find?.((x) => x.id === row?.id)?.helper3_id === 'ZT-H3D', r.st);
+  // only Helper 3 picked: moved up to Helper 1
+  r = await admin('POST', '/api/vehicle-inspections', body({ id: row?.id, h1: '', h2: '', h3: 'ZT-H3E' }));
+  const moved = sql(`SELECT helper1_id h1, helper2_id h2, helper3_id h3 FROM vehicle_inspections WHERE id = ${q(row?.id)}`)[0];
+  check('a lone Helper 3 is saved as Helper 1', r.st === 200 && moved?.h1 === 'ZT-H3E' && moved?.h2 === null && moved?.h3 === null, { r, moved });
+  r = await admin('POST', '/api/vehicle-inspections', body({ id: row?.id }));
+  // Helper 3 is busy for the day in another vehicle's team
+  r = await other('POST', '/api/vehicle-inspections', body({ plate: 'ZT-H3B', dman: 'ZT-H3E', h1: 'ZT-H3D', h2: '', h3: '' }));
+  check("Helper 3 of one vehicle cannot join a second team that day (409)", r.st === 409 && /อยู่ในทีมรถ ZT-H3 วันนี้แล้ว/.test(r.j?.error), r);
+  // the database rules
+  let e = dbErr(`UPDATE vehicle_inspections SET helper2_id = NULL WHERE id = ${q(row?.id)}`);
+  check('the database refuses Helper 3 without Helper 2', /CHECK constraint/i.test(e), e);
+  e = dbErr(`UPDATE vehicle_inspections SET helper3_id = 'ZT-H3B' WHERE id = ${q(row?.id)}`);
+  check('the database refuses Helper 3 = Helper 1', /CHECK constraint/i.test(e), e);
+  sql(`INSERT INTO branches (code, name, sort_order) VALUES ('ZTH3', 'ZT สาขา H3', 999)`);
+  e = dbErr(`UPDATE employees SET branch_id = (SELECT id FROM branches WHERE code = 'ZTH3') WHERE id = 'ZT-H3E';
+             UPDATE vehicle_inspections SET helper3_id = 'ZT-H3E' WHERE id = ${q(row?.id)}`);
+  check('the database refuses a Helper 3 of another branch (BRANCH_MISMATCH)', e.includes('BRANCH_MISMATCH'), e);
+  sql(`UPDATE employees SET branch_id = NULL WHERE id = 'ZT-H3E'`);
+  // approved: Helper 3 is locked like the rest of the team
+  sql(`UPDATE vehicle_inspections SET approved_at = ${q(new Date().toISOString())}, approved_by = 'super1' WHERE id = ${q(row?.id)}`);
+  e = dbErr(`UPDATE vehicle_inspections SET helper3_id = 'ZT-H3E' WHERE id = ${q(row?.id)}`);
+  check('an approved check locks Helper 3 (LOCKED)', e.includes('LOCKED'), e);
+  // remove the approved test check: lift the delete locks for this one statement, then put them back as they were
+  const locks = sql(`SELECT name, sql FROM sqlite_master WHERE type = 'trigger'
+                      AND name IN ('trg_vi_lock_delete', 'trg_vir_lock_delete', 'trg_vip_lock_delete')`);
+  sql(`${locks.map((l) => `DROP TRIGGER ${l.name};`).join(' ')}
+       DELETE FROM vehicle_inspections WHERE id = ${q(row?.id)};
+       ${locks.map((l) => l.sql + ';').join('\n')}`);
+  check('… delete locks are back after the test', sql(`SELECT count(*) n FROM sqlite_master WHERE type = 'trigger'
+    AND name IN ('trg_vi_lock_delete', 'trg_vir_lock_delete', 'trg_vip_lock_delete')`)[0].n === 3);
+}
+
 async function vehicleTests(admin) {
   section('vehicle delete rules');
   let r = await admin('PUT', '/api/vehicles', { plate: 'ZT-V1', type: 'ทดสอบ', active: true });
@@ -1310,6 +1363,7 @@ async function main() {
   await staffModeTests();
   await firstPasswordTests(admin);
   await vehicleTests(admin);
+  await helper3Tests();
   await branchTests(admin);
   await teamDeleteTests();
 }

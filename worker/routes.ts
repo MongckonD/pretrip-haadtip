@@ -277,7 +277,7 @@ export async function deleteEmployee({ env, actor, params }: Ctx) {
   assertBranch(actor, e.branch_id, 'ไม่พบพนักงานคนนี้');
   const r = await env.DB.prepare(
     `SELECT EXISTS (SELECT 1 FROM users WHERE employee_id = ?1) AS account,
-            EXISTS (SELECT 1 FROM vehicle_inspections WHERE dman_id = ?1 OR helper1_id = ?1 OR helper2_id = ?1)
+            EXISTS (SELECT 1 FROM vehicle_inspections WHERE dman_id = ?1 OR helper1_id = ?1 OR helper2_id = ?1 OR helper3_id = ?1)
          OR EXISTS (SELECT 1 FROM ppe_inspections WHERE employee_id = ?1 OR inspector_id = ?1)
          OR EXISTS (SELECT 1 FROM trip_activities WHERE dman_id = ?1) AS history`,
   ).bind(id).first<{ account: number; history: number }>();
@@ -333,7 +333,7 @@ const INSPECTION_PHOTO_KEYS_SQL = `
 function vehOut(r: Row) {
   return {
     id: r.id, inspect_date: r.inspect_date, inspect_time: r.inspect_time,
-    dman_id: r.dman_id, helper1_id: r.helper1_id, helper2_id: r.helper2_id,
+    dman_id: r.dman_id, helper1_id: r.helper1_id, helper2_id: r.helper2_id, helper3_id: r.helper3_id ?? null,
     plate: r.plate, vehicle_id: r.vehicle_id, vehicle_type: r.vehicle_type, mileage: r.mileage, note: r.note,
     month: r.month,
     results: parse<Record<string, number>>(r.results, {}),
@@ -347,7 +347,7 @@ function vehOut(r: Row) {
     created_by: r.created_by, updated_by: r.updated_by, created_at: r.created_at, updated_at: r.updated_at,
     created_by_name: r.created_by_name ?? null, updated_by_name: r.updated_by_name ?? null,
     // switch FEATURE_PPE_FIRST: has every crew member's PPE been saved that day?
-    ...(r.ppe_count !== undefined ? { ppe_done: Number(r.ppe_count) >= [r.dman_id, r.helper1_id, r.helper2_id].filter(Boolean).length } : {}),
+    ...(r.ppe_count !== undefined ? { ppe_done: Number(r.ppe_count) >= [r.dman_id, r.helper1_id, r.helper2_id, r.helper3_id].filter(Boolean).length } : {}),
     // เลขไมล์กลับถึงสาขา (switch FEATURE_RETURN_MILEAGE): that day's work record and the return reading
     ...(r.trip_id !== undefined ? {
       trip: r.trip_id ? { id: r.trip_id, work_started_at: r.work_started_at ?? null, work_ended_at: r.work_ended_at ?? null } : null,
@@ -375,12 +375,12 @@ export async function listVehicleInspections({ env, url, actor }: Ctx) {
   const ppeFirst = env.FEATURE_PPE_FIRST === '1';
   const { results: rows } = await env.DB.prepare(
     `SELECT vi.id, vi.inspect_date, vi.month, vi.inspect_time, vi.vehicle_id, v.plate, v.type AS vehicle_type, vi.mileage,
-            vi.dman_id, vi.helper1_id, vi.helper2_id, vi.declared_result, vi.note, vi.source,
+            vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id, vi.declared_result, vi.note, vi.source,
             vi.approved_by, vi.approved_at, vi.created_by, vi.updated_by, vi.created_at, vi.updated_at,
             vi.rejected_at, vi.rejected_by, vi.reject_reason, vi.branch_id,
             ${userNameSql('vi.created_by')} AS created_by_name, ${userNameSql('vi.updated_by')} AS updated_by_name
             ${ppeFirst ? `, (SELECT count(*) FROM ppe_inspections p WHERE p.inspect_date = vi.inspect_date
-                AND p.employee_id IN (vi.dman_id, vi.helper1_id, vi.helper2_id)) AS ppe_count` : ''}
+                AND p.employee_id IN (vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id)) AS ppe_count` : ''}
             ${mileage ? `, t.id AS trip_id, t.work_started_at, t.work_ended_at,
               rm.mileage AS ret_mileage, rm.r2_key AS ret_photo, rm.recorded_at AS ret_at,
               (SELECT coalesce(nullif(u.display_name, ''), e.name, u.id) FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.id = rm.recorded_by) AS ret_by` : ''}
@@ -456,10 +456,10 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
   let date = todayTH();
   let time: string | null = nowTimeTH();
   const dman = employeeId(b.dman, 'D-Man');
-  let h1 = optEmployeeId(b.h1, 'Helper 1');
-  let h2 = optEmployeeId(b.h2, 'Helper 2');
-  if (!h1 && h2) { h1 = h2; h2 = null; } // Helper 2 alone becomes Helper 1
-  const crew = [dman, h1, h2].filter((x): x is string => !!x);
+  // helpers move up to fill a gap: only Helper 3 picked → saved as Helper 1
+  const [h1 = null, h2 = null, h3 = null] = [optEmployeeId(b.h1, 'Helper 1'), optEmployeeId(b.h2, 'Helper 2'), optEmployeeId(b.h3, 'Helper 3')]
+    .filter((x): x is string => !!x);
+  const crew = [dman, h1, h2, h3].filter((x): x is string => !!x);
   if (new Set(crew).size !== crew.length) throw bad('D-Man และ Helper ต้องเป็นคนละคนกัน');
   // staff save only a check of their own team (D-Man or helper); an admin may save for any team
   if (actor.role !== 'admin' && !(actor.employee_id && crew.includes(actor.employee_id))) {
@@ -526,7 +526,7 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
   let owner: string | null = actor.id;
   if (reqId) {
     const cur = await env.DB.prepare(
-      `SELECT vi.id, vi.approved_at, vi.inspect_date, vi.inspect_time, vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id, v.plate
+      `SELECT vi.id, vi.approved_at, vi.inspect_date, vi.inspect_time, vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id, v.plate
          FROM vehicle_inspections vi JOIN vehicles v ON v.id = vi.vehicle_id WHERE vi.id = ?1`,
     ).bind(reqId).first<CheckOwner & { id: string; approved_at: string | null; inspect_date: string; inspect_time: string | null; plate: string }>();
     if (!cur) throw notFound('ไม่พบบันทึกนี้');
@@ -544,7 +544,7 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
     id = reqId;
   } else {
     const cur = await env.DB.prepare(
-      `SELECT id, approved_at, created_by, dman_id, helper1_id, helper2_id FROM vehicle_inspections WHERE inspect_date = ?1 AND vehicle_id = ?2`,
+      `SELECT id, approved_at, created_by, dman_id, helper1_id, helper2_id, helper3_id FROM vehicle_inspections WHERE inspect_date = ?1 AND vehicle_id = ?2`,
     ).bind(date, vehicle.id).first<CheckOwner & { id: string; approved_at: string | null }>();
     // this vehicle is already checked today: only its team may send it again (another team cannot overwrite it)
     if (cur) { assertMyCheck(actor, cur, vehicle.plate); owner = cur.created_by; }
@@ -555,7 +555,7 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
       const other = await env.DB.prepare(
         `SELECT v.plate FROM vehicle_inspections vi JOIN vehicles v ON v.id = vi.vehicle_id
           WHERE vi.inspect_date = ?1 AND vi.vehicle_id <> ?2
-            AND (vi.created_by = ?3 OR (?4 IS NOT NULL AND ?4 IN (vi.dman_id, vi.helper1_id, vi.helper2_id)))
+            AND (vi.created_by = ?3 OR (?4 IS NOT NULL AND ?4 IN (vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id)))
           LIMIT 1`,
       ).bind(date, vehicle.id, actor.id, actor.employee_id ?? null).first<{ plate: string }>();
       if (other) throw conflict(`วันนี้คุณตรวจรถ ${other.plate} ไปแล้ว · ตรวจรถได้วันละ 1 คัน`);
@@ -567,7 +567,7 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
   const busy = await env.DB.prepare(
     `SELECT e.name, v.plate FROM vehicle_inspections vi
        JOIN vehicles v ON v.id = vi.vehicle_id
-       JOIN employees e ON e.id IN (vi.dman_id, vi.helper1_id, vi.helper2_id)
+       JOIN employees e ON e.id IN (vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id)
       WHERE vi.inspect_date = ?1 AND vi.vehicle_id <> ?2 AND vi.id <> ?3
         AND e.id IN (SELECT value FROM json_each(?4))
       LIMIT 1`,
@@ -601,15 +601,15 @@ export async function saveVehicleInspection({ env, actor, req, exec }: Ctx) {
     ).bind(id, date, vehicle.id),
     env.DB.prepare(
       `INSERT INTO vehicle_inspections
-         (id, inspect_date, inspect_time, vehicle_id, mileage, dman_id, helper1_id, helper2_id, note, created_by, updated_by, branch_id)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?10, (SELECT branch_id FROM vehicles WHERE id = ?4))
+         (id, inspect_date, inspect_time, vehicle_id, mileage, dman_id, helper1_id, helper2_id, helper3_id, note, created_by, updated_by, branch_id)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?12, ?9, ?11, ?10, (SELECT branch_id FROM vehicles WHERE id = ?4))
        ON CONFLICT (id) DO UPDATE SET
          inspect_date = excluded.inspect_date, inspect_time = excluded.inspect_time,
          vehicle_id = excluded.vehicle_id, mileage = excluded.mileage, dman_id = excluded.dman_id,
-         helper1_id = excluded.helper1_id, helper2_id = excluded.helper2_id, note = excluded.note,
+         helper1_id = excluded.helper1_id, helper2_id = excluded.helper2_id, helper3_id = excluded.helper3_id, note = excluded.note,
          rejected_at = NULL, rejected_by = NULL, reject_reason = '',
          updated_by = excluded.updated_by, updated_at = ${NOW_SQL}`,
-    ).bind(id, date, time, vehicle.id, mileage, dman, h1, h2, note, actor.id, owner),
+    ).bind(id, date, time, vehicle.id, mileage, dman, h1, h2, note, actor.id, owner, h3),
     env.DB.prepare(`DELETE FROM vehicle_inspection_results WHERE inspection_id = ?1`).bind(id),
     env.DB.prepare(
       `INSERT INTO vehicle_inspection_results (inspection_id, item_no, result, remark, photo_r2_key)
@@ -663,7 +663,7 @@ export async function deleteVehicleInspection({ env, actor, params, exec }: Ctx)
   requireStaff(actor);
   const id = decodeURIComponent(params[0]);
   const cur = await env.DB.prepare(
-    `SELECT v.id, v.inspect_date, v.approved_at, v.branch_id, vh.plate, v.created_by, v.dman_id, v.helper1_id, v.helper2_id
+    `SELECT v.id, v.inspect_date, v.approved_at, v.branch_id, vh.plate, v.created_by, v.dman_id, v.helper1_id, v.helper2_id, v.helper3_id
        FROM vehicle_inspections v JOIN vehicles vh ON vh.id = v.vehicle_id WHERE v.id = ?1`,
   ).bind(id).first<CheckOwner & { id: string; inspect_date: string; approved_at: string | null; branch_id: number | null; plate: string }>();
   if (!cur) throw notFound('ไม่พบบันทึกนี้');
@@ -751,7 +751,7 @@ export async function listPpeInspections({ env, url, actor }: Ctx) {
 
 /** who a vehicle check belongs to: the account that saved it and the crew on it */
 export interface CheckOwner {
-  created_by: string | null; dman_id: string; helper1_id: string | null; helper2_id: string | null;
+  created_by: string | null; dman_id: string; helper1_id: string | null; helper2_id: string | null; helper3_id?: string | null;
   /** สาขา of the record: when selected, an admin outside it gets "not found" */
   branch_id?: number | null;
 }
@@ -763,7 +763,7 @@ export function assertMyCheck(actor: Actor, c: CheckOwner, plateText: string) {
     return;
   }
   if (c.created_by === actor.id) return;
-  if (actor.employee_id && [c.dman_id, c.helper1_id, c.helper2_id].includes(actor.employee_id)) return;
+  if (actor.employee_id && [c.dman_id, c.helper1_id, c.helper2_id, c.helper3_id].includes(actor.employee_id)) return;
   throw forbidden(`รถ ${plateText} วันนี้ไม่ได้อยู่ในทีมของคุณ`);
 }
 
@@ -795,11 +795,11 @@ export async function savePpeInspections({ env, actor, req }: Ctx) {
   const vehicle = await findVehicleByPlate(env, p);
   if (!vehicle) throw bad(`ยังไม่ได้ลงทะเบียนรถ ${p}`);
   const vi = await env.DB.prepare(
-    `SELECT created_by, dman_id, helper1_id, helper2_id FROM vehicle_inspections WHERE inspect_date = ?1 AND vehicle_id = ?2`,
+    `SELECT created_by, dman_id, helper1_id, helper2_id, helper3_id FROM vehicle_inspections WHERE inspect_date = ?1 AND vehicle_id = ?2`,
   ).bind(date, vehicle.id).first<CheckOwner>();
   if (!vi) throw bad(`ยังไม่ได้ตรวจรถทะเบียน ${vehicle.plate} วันนี้`);
   assertMyCheck(actor, vi, vehicle.plate);
-  const crew = new Set([vi.dman_id, vi.helper1_id, vi.helper2_id].filter((x): x is string => !!x));
+  const crew = new Set([vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id].filter((x): x is string => !!x));
   const outsider = emps.find((e) => !crew.has(e));
   if (outsider) throw bad(`${await empLabel(env, outsider)} ไม่ได้อยู่ในทีมงานของรถ ${vehicle.plate} วันนี้`);
   const inspector = vi.dman_id;
@@ -874,19 +874,19 @@ export async function deletePpeInspection({ env, actor, params }: Ctx) {
   const id = decodeURIComponent(params[0]);
   const cur = await env.DB.prepare(
     `SELECT p.id, p.inspect_date, p.employee_id, p.approved_at, p.branch_id, p.created_by AS ppe_by,
-            coalesce(v.plate, '') AS plate, vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id
+            coalesce(v.plate, '') AS plate, vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id
        FROM ppe_inspections p
        LEFT JOIN vehicles v ON v.id = p.vehicle_id
        LEFT JOIN vehicle_inspections vi ON vi.inspect_date = p.inspect_date AND vi.vehicle_id = p.vehicle_id
       WHERE p.id = ?1`,
   ).bind(id).first<{ id: string; inspect_date: string; employee_id: string; approved_at: string | null; branch_id: number | null;
-    ppe_by: string | null; plate: string; created_by: string | null; dman_id: string | null; helper1_id: string | null; helper2_id: string | null }>();
+    ppe_by: string | null; plate: string; created_by: string | null; dman_id: string | null; helper1_id: string | null; helper2_id: string | null; helper3_id: string | null }>();
   if (!cur) throw notFound('ไม่พบบันทึกนี้');
   assertBranch(actor, cur.branch_id, 'ไม่พบบันทึกนี้');
   // only who saved the PPE sheet, or the team of that vehicle's check that day — before: any staff account
   if (cur.ppe_by !== actor.id) {
     if (!cur.dman_id) throw forbidden('PPE นี้ไม่ได้อยู่ในทีมของคุณ');
-    assertMyCheck(actor, { created_by: cur.created_by, dman_id: cur.dman_id, helper1_id: cur.helper1_id, helper2_id: cur.helper2_id }, cur.plate);
+    assertMyCheck(actor, { created_by: cur.created_by, dman_id: cur.dman_id, helper1_id: cur.helper1_id, helper2_id: cur.helper2_id, helper3_id: cur.helper3_id }, cur.plate);
   }
   if (cur.approved_at) throw conflict('รายการนี้หัวหน้าอนุมัติแล้ว ลบไม่ได้');
   await env.DB.batch([
@@ -912,9 +912,9 @@ export async function approveVehicle({ env, actor, params }: Ctx) {
   // switch FEATURE_PPE_FIRST: a vehicle check is approved only once the whole crew's PPE is saved that day
   if (env.FEATURE_PPE_FIRST === '1') {
     const p = await env.DB.prepare(
-      `SELECT (CASE WHEN vi.helper1_id IS NULL THEN 1 ELSE 2 END + CASE WHEN vi.helper2_id IS NULL THEN 0 ELSE 1 END) AS crew,
+      `SELECT (CASE WHEN vi.helper1_id IS NULL THEN 1 ELSE 2 END + CASE WHEN vi.helper2_id IS NULL THEN 0 ELSE 1 END + CASE WHEN vi.helper3_id IS NULL THEN 0 ELSE 1 END) AS crew,
               (SELECT count(*) FROM ppe_inspections x WHERE x.inspect_date = vi.inspect_date
-                AND x.employee_id IN (vi.dman_id, vi.helper1_id, vi.helper2_id)) AS done
+                AND x.employee_id IN (vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id)) AS done
          FROM vehicle_inspections vi WHERE vi.id = ?1`,
     ).bind(id).first<{ crew: number; done: number }>();
     if (p && p.done < p.crew) throw conflict('ทีมนี้ยังตรวจ PPE ไม่ครบ');

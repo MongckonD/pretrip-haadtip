@@ -16,7 +16,7 @@ import { FEATURES } from './features';
 /* ---------- row shapes (= the tables) ---------- */
 interface VehRow {
   id: string; inspect_date: string; inspect_time: string | null; dman_id: string;
-  helper1_id: string | null; helper2_id: string | null; plate: string; mileage: number | null; note: string;
+  helper1_id: string | null; helper2_id: string | null; helper3_id?: string | null; plate: string; mileage: number | null; note: string;
   results: Record<string, VehResult>; photos: Record<string, string>;
   defects?: Record<string, Defect>;
   approved_at?: string | null; approved_by?: string | null;
@@ -200,7 +200,7 @@ export async function deleteVehicle(id: string) {
 /** same rule as the Worker: only an employee with no history can be deleted */
 export async function deleteEmployee(id: string) {
   const db = load();
-  const used = db.veh.some((r) => [r.dman_id, r.helper1_id, r.helper2_id].includes(id))
+  const used = db.veh.some((r) => [r.dman_id, r.helper1_id, r.helper2_id, r.helper3_id].includes(id))
     || db.ppe.some((r) => r.employee_id === id || r.inspector_id === id)
     || db.trips.some((r) => r.dman_id === id);
   if (used) throw new Error('ลบไม่ได้ — มีประวัติการตรวจรถ / PPE / เวลาทำงานแล้ว ให้ปิดสถานะเป็น "ปิดอยู่" แทน');
@@ -216,7 +216,7 @@ export async function listVehicleInspections(opts: ListOpts) {
     .filter((r) => inRange(r.inspect_date, opts))
     .sort((a, b) => (a.inspect_date + (a.inspect_time ?? '')).localeCompare(b.inspect_date + (b.inspect_time ?? '')))
     .map((r) => {
-      const crew = [r.dman_id, r.helper1_id, r.helper2_id].filter(Boolean);
+      const crew = [r.dman_id, r.helper1_id, r.helper2_id, r.helper3_id].filter(Boolean);
       const base = vehSummary(r);
       const out = FEATURES.ppeFirst
         ? { ...base, ppe_done: crew.every((e) => db.ppe.some((p) => p.inspect_date === r.inspect_date && p.employee_id === e)) }
@@ -261,7 +261,7 @@ export async function saveVehicleInspection(f: VehicleForm) {
   const db = load();
   const row: Omit<VehRow, 'id'> = {
     inspect_date: f.date, inspect_time: f.time ? `${f.time}:00` : null, dman_id: f.dman,
-    helper1_id: f.h1 || null, helper2_id: f.h2 || null, plate: f.plate.trim(),
+    helper1_id: f.h1 || null, helper2_id: f.h2 || null, helper3_id: f.h3 || null, plate: f.plate.trim(),
     mileage: f.mileage.trim() ? Number(f.mileage) : null, note: f.note,
     results: Object.fromEntries(Object.entries(f.results).map(([k, v]) => [k, v])), photos: { ...f.photos },
     defects: failedDefects(f),
@@ -274,7 +274,7 @@ export async function saveVehicleInspection(f: VehicleForm) {
   const noNote = Object.entries(row.defects ?? {}).find(([, d]) => !d.note);
   if (noNote) throw new Error(`ระบุหมายเหตุของข้อ ${noNote[0]} ที่ไม่ผ่าน`);
   // same rule as the vehicle_inspections_crew_distinct check
-  const crew = [row.dman_id, row.helper1_id, row.helper2_id].filter(Boolean);
+  const crew = [row.dman_id, row.helper1_id, row.helper2_id, row.helper3_id].filter(Boolean);
   if (new Set(crew).size !== crew.length) {
     throw new Error('new row violates check constraint "vehicle_inspections_crew_distinct"');
   }

@@ -35,7 +35,7 @@ async function tripCtx(env: Env, actor: Actor, idIn: string, change: boolean): P
   if (!/^[0-9A-Za-z-]{1,64}$/.test(id)) throw notFound('ไม่พบบันทึกนี้');
   const t = await env.DB.prepare(
     `SELECT t.id, t.activity_date, t.work_started_at, t.created_by AS trip_by, v.plate, t.branch_id,
-            vi.created_by, coalesce(vi.dman_id, t.dman_id) AS dman_id, vi.helper1_id, vi.helper2_id
+            vi.created_by, coalesce(vi.dman_id, t.dman_id) AS dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id
        FROM trip_activities t JOIN vehicles v ON v.id = t.vehicle_id
        LEFT JOIN vehicle_inspections vi ON vi.id = t.vehicle_inspection_id
       WHERE t.id = ?1`,

@@ -22,7 +22,7 @@ const newest = (a: VehicleInspection, b: VehicleInspection) =>
 /** my team's check: saved by me, or my employee ID is the D-Man / a helper (test mode, no login: every check) */
 export function isMyCheck(me: Me | null, c: VehicleInspection) {
   return !me || c.created_by === me.id
-    || (!!me.employee_id && [c.dman_id, c.helper1_id, c.helper2_id].includes(me.employee_id));
+    || (!!me.employee_id && [c.dman_id, c.helper1_id, c.helper2_id, c.helper3_id].includes(me.employee_id));
 }
 
 export function useTodayChecks(day: string) {

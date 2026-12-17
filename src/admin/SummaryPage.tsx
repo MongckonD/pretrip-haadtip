@@ -1,7 +1,7 @@
 /**
  * Admin report "สรุปผลการทำงาน" (/admin/summary): one table for any date range (day / month / custom),
  * laid out like a monitoring screen — filters on top, summary cards, then 1 row per vehicle per day:
- *   ลำดับ · วันที่ · ทะเบียนรถ · D-Man · Helper1 · Helper2 · ตรวจรถ · PPE · เริ่ม · จบ · เวลาทำงาน · สถานะ
+ *   ลำดับ · วันที่ · ทะเบียนรถ · D-Man · Helper1 · Helper2 · Helper3 · ตรวจรถ · PPE · เริ่ม · จบ · เวลาทำงาน · สถานะ
  * A day still running has "จบงานแทน" (tap twice, switch returnMileage): the server ends it at the team's last saved time.
  * A row still waiting (รออนุมัติ) has "✓ อนุมัติ" (tap twice) in its สถานะ cell; ไม่อนุมัติ (needs a reason) stays on สถานะรถ.
  * Total / average hours per employee for any range: button "กดเพื่อดูชั่วโมงรวม" (HoursDialog).
@@ -41,18 +41,18 @@ const STATUS: Record<Status, { text: string; cls: string }> = {
 };
 
 interface Row {
-  id: string; date: string; time: string; plate: string; dman: string; h1: string; h2: string;
+  id: string; date: string; time: string; plate: string; dman: string; h1: string; h2: string; h3: string;
   fail: number; ppeOk: number; ppeTotal: number; start: string; end: string;
   minutes: number; started: boolean; running: boolean; status: Status; check: VehicleInspection; tripId: string | null;
 }
 
 interface Filters {
-  from: string; to: string; plate: string; dman: string; h1: string; h2: string;
+  from: string; to: string; plate: string; dman: string; h1: string; h2: string; h3: string;
   check: '' | 'pass' | 'fail'; status: '' | Status;
   /** สาขา (admin กลาง; null = every branch) */
   branch: number | null;
 }
-const thisMonth = (): Filters => ({ from: monthStart(today()), to: today(), plate: '', dman: '', h1: '', h2: '', check: '', status: '', branch: null });
+const thisMonth = (): Filters => ({ from: monthStart(today()), to: today(), plate: '', dman: '', h1: '', h2: '', h3: '', check: '', status: '', branch: null });
 const NONE = '(ไม่มี)';
 const has = (cell: string, q: string) => !q || (q === NONE ? !cell : cell.toLowerCase().includes(q.trim().toLowerCase()));
 
@@ -78,13 +78,13 @@ function useRows(d: Data | null): Row[] {
   return useMemo(() => {
     if (!d) return [];
     return d.veh.map((r) => {
-      const crew = [r.dman_id, r.helper1_id, r.helper2_id].filter((x): x is string => !!x);
+      const crew = [r.dman_id, r.helper1_id, r.helper2_id, r.helper3_id].filter((x): x is string => !!x);
       const ppe = d.ppe.filter((p) => p.inspect_date === r.inspect_date && p.plate === r.plate && crew.includes(p.employee_id));
       const trip = d.trips.find((t) => t.activity_date === r.inspect_date && t.plate === r.plate);
       const minutes = trip?.work_ended_at ? trip.work_minutes ?? 0 : 0;
       return {
         id: r.id, date: r.inspect_date, time: (r.inspect_time ?? '').slice(0, 5), plate: r.plate,
-        dman: nameOf(r.dman_id), h1: r.helper1_id ? nameOf(r.helper1_id) : '', h2: r.helper2_id ? nameOf(r.helper2_id) : '',
+        dman: nameOf(r.dman_id), h1: r.helper1_id ? nameOf(r.helper1_id) : '', h2: r.helper2_id ? nameOf(r.helper2_id) : '', h3: r.helper3_id ? nameOf(r.helper3_id) : '',
         fail: r.fail_count, ppeOk: crew.filter((id) => ppe.some((p) => p.employee_id === id && p.status === 'ครบ')).length, ppeTotal: crew.length,
         start: trip?.start_time ?? '', end: trip?.end_time ?? '',
         minutes, started: !!trip, running: !!trip && !trip.work_ended_at,
@@ -97,7 +97,7 @@ function useRows(d: Data | null): Row[] {
 
 /** apply the filters; newest first */
 function applyFilters(rows: Row[], f: Filters): Row[] {
-  return rows.filter((r) => has(r.plate, f.plate) && has(r.dman, f.dman) && has(r.h1, f.h1) && has(r.h2, f.h2)
+  return rows.filter((r) => has(r.plate, f.plate) && has(r.dman, f.dman) && has(r.h1, f.h1) && has(r.h2, f.h2) && has(r.h3, f.h3)
     && (!f.check || (f.check === 'fail' ? r.fail > 0 : r.fail === 0))
     && (!f.status || r.status === f.status)).sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time) || a.plate.localeCompare(b.plate, 'th'));
 }
@@ -132,7 +132,7 @@ export function SummaryPage() {
   const plateOpts = useMemo(() => vehicles.filter((v) => draft.branch === null || v.branch_id === draft.branch)
     .sort((a, b) => a.plate.localeCompare(b.plate, 'th')).map((v) => ({ value: v.plate })), [vehicles, draft.branch]);
   const peopleOpts = useMemo(() => employees.filter((e) => e.name && !e.hidden).map((e) => ({ value: e.name, label: e.code ? `${e.name} (${e.code})` : e.name })), [employees]);
-  const box = (k: 'plate' | 'dman' | 'h1' | 'h2', label: string, withNone: boolean) => (
+  const box = (k: 'plate' | 'dman' | 'h1' | 'h2' | 'h3', label: string, withNone: boolean) => (
     <div className="rp-field">
       <span className="ro-label">{label}</span>
       <ComboText value={draft[k]} onChange={(v) => set(k, v)} blank="— ทั้งหมด —" ariaLabel={`ค้นหา ${label}`} onEnter={() => search()}
@@ -158,6 +158,7 @@ export function SummaryPage() {
           {box('dman', 'D-Man', false)}
           {box('h1', 'Helper1', true)}
           {box('h2', 'Helper2', true)}
+          {box('h3', 'Helper3', true)}
           <label className="rp-field">
             <span className="ro-label">ผลการตรวจ</span>
             <select aria-label="ผลการตรวจ" value={draft.check} onChange={(e) => set('check', e.target.value as Filters['check'])}>
@@ -210,7 +211,7 @@ export function SummaryPage() {
 interface EmpHours { id: string; name: string; role: string; days: number; minutes: number }
 
 /**
- * Hours per employee for a date range: every crew member (D-Man / Helper1 / Helper2) of a vehicle-day gets that
+ * Hours per employee for a date range: every crew member (D-Man / Helper1 / Helper2 / Helper3) of a vehicle-day gets that
  * day's work time. Only finished days count (a day still running is not added yet).
  */
 function HoursDialog({ from: from0, to: to0, branch, onClose }: { from: string; to: string; branch: number | null; onClose: () => void }) {
@@ -252,7 +253,7 @@ function HoursDialog({ from: from0, to: to0, branch, onClose }: { from: string; 
       const trip = data.trips.find((t) => t.activity_date === c.inspect_date && t.plate === c.plate);
       if (!trip?.work_ended_at) continue; // not started / still running → not counted
       const min = trip.work_minutes ?? 0;
-      for (const id of [c.dman_id, c.helper1_id, c.helper2_id]) {
+      for (const id of [c.dman_id, c.helper1_id, c.helper2_id, c.helper3_id]) {
         if (!id) continue;
         const e = m.get(id) ?? { id, name: nameOf(id), role: role.get(id) ?? '', days: 0, minutes: 0 };
         e.days++; e.minutes += min;
@@ -379,10 +380,10 @@ function ReportTable({ rows, from, to, onChanged }: { rows: Row[]; from: string;
   const shown = rows.slice(p * PAGE_SIZE, (p + 1) * PAGE_SIZE);
 
   function csv() {
-    const head = ['ลำดับ', 'วันที่', 'ทะเบียนรถ', 'D-Man', 'Helper1', 'Helper2', 'ตรวจรถ', 'PPE ครบ', 'ทีมบนรถ', 'เริ่ม', 'จบ',
+    const head = ['ลำดับ', 'วันที่', 'ทะเบียนรถ', 'D-Man', 'Helper1', 'Helper2', 'Helper3', 'ตรวจรถ', 'PPE ครบ', 'ทีมบนรถ', 'เริ่ม', 'จบ',
       'เวลาทำงาน (นาที)', 'สถานะ'];
     downloadText(`summary-${from}_${to}.csv`, toCsv([head, ...rows.map((r, i) => [
-      i + 1, r.date, r.plate, r.dman, r.h1, r.h2, r.fail ? `ไม่ผ่าน ${r.fail} ข้อ` : 'ผ่าน', r.ppeOk, r.ppeTotal, r.start, r.end,
+      i + 1, r.date, r.plate, r.dman, r.h1, r.h2, r.h3, r.fail ? `ไม่ผ่าน ${r.fail} ข้อ` : 'ผ่าน', r.ppeOk, r.ppeTotal, r.start, r.end,
       r.running ? 'กำลังทำงาน' : r.started ? r.minutes : '', STATUS[r.status].text,
     ])]));
   }
@@ -398,7 +399,7 @@ function ReportTable({ rows, from, to, onChanged }: { rows: Row[]; from: string;
           <table className="sum-tbl rp-tbl">
             <thead>
               <tr>
-                <th className="num">ลำดับ</th><th>วันที่</th><th>ทะเบียนรถ</th><th>D-Man</th><th>Helper1</th><th>Helper2</th>
+                <th className="num">ลำดับ</th><th>วันที่</th><th>ทะเบียนรถ</th><th>D-Man</th><th>Helper1</th><th>Helper2</th><th>Helper3</th>
                 <th>ตรวจรถ</th><th>PPE</th><th className="num">เริ่ม</th><th className="num">จบ</th><th className="num">เวลาทำงาน</th>
                 <th>สถานะ</th><th className="rp-act">อนุมัติ</th>{FEATURES.returnMileage && <th className="rp-act">จบงาน</th>}
               </tr>
@@ -412,6 +413,7 @@ function ReportTable({ rows, from, to, onChanged }: { rows: Row[]; from: string;
                   <td>{r.dman}</td>
                   <td>{r.h1 || '–'}</td>
                   <td>{r.h2 || '–'}</td>
+                  <td>{r.h3 || '–'}</td>
                   <td>{r.fail ? <span className="pill f">● ไม่ผ่าน {r.fail}</span> : <span className="pill p">● ผ่าน</span>}</td>
                   <td><span className={`pill ${r.ppeOk === r.ppeTotal ? 'p' : 'w'}`}>{r.ppeOk}/{r.ppeTotal}</span></td>
                   <td className="num">{r.start || '–'}</td>

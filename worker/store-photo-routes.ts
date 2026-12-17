@@ -97,11 +97,11 @@ type TeamCheck = CheckOwner & Work & { id: string; vehicle_id: string; plate: st
 /** today's vehicle check where this account is on the team (saved it, or is the D-Man / a helper) */
 async function myCheckToday(env: Env, actor: Actor): Promise<TeamCheck | null> {
   return env.DB.prepare(
-    `SELECT vi.id, vi.vehicle_id, v.plate, vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id, t.work_started_at, t.work_ended_at
+    `SELECT vi.id, vi.vehicle_id, v.plate, vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id, t.work_started_at, t.work_ended_at
        FROM vehicle_inspections vi JOIN vehicles v ON v.id = vi.vehicle_id
        LEFT JOIN trip_activities t ON t.activity_date = vi.inspect_date AND t.vehicle_id = vi.vehicle_id
       WHERE vi.inspect_date = ?1
-        AND (vi.created_by = ?2 OR (?3 IS NOT NULL AND ?3 IN (vi.dman_id, vi.helper1_id, vi.helper2_id)))
+        AND (vi.created_by = ?2 OR (?3 IS NOT NULL AND ?3 IN (vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id)))
       ORDER BY vi.created_at LIMIT 1`,
   ).bind(todayTH(), actor.id, actor.employee_id).first<TeamCheck>();
 }
@@ -141,7 +141,7 @@ const idOf = (v: string) => {
 async function storeCtx(env: Env, actor: Actor, id: string, change: boolean, allowCancelled = false): Promise<StoreCtx> {
   const s = await env.DB.prepare(
     `SELECT p.id, p.photo_date, p.vehicle_id, p.r2_key, p.started_at, p.ended_at, p.cancelled_at, v.plate, p.branch_id,
-            vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id, t.work_started_at, t.work_ended_at
+            vi.created_by, vi.dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id, t.work_started_at, t.work_ended_at
        FROM store_photos p
        JOIN vehicles v ON v.id = p.vehicle_id
        LEFT JOIN vehicle_inspections vi ON vi.id = p.vehicle_inspection_id

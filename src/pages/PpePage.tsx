@@ -59,6 +59,7 @@ export function PpePage({ goVehicle, goTime }: { goVehicle?: () => void; goTime?
     { id: check.dman_id, role: 'D-Man' },
     ...(check.helper1_id ? [{ id: check.helper1_id, role: 'Helper 1' }] : []),
     ...(check.helper2_id ? [{ id: check.helper2_id, role: 'Helper 2' }] : []),
+    ...(check.helper3_id ? [{ id: check.helper3_id, role: 'Helper 3' }] : []),
   ] : []), [check]);
 
   // switching vehicle: start from what was already saved today for these people

@@ -40,7 +40,7 @@ export async function deleteTripActivity({ env, actor, params }: Ctx) {
   const id = decodeURIComponent(params[0]);
   const cur = await env.DB.prepare(
     `SELECT t.id, t.activity_date, t.created_by AS trip_by, v.plate, vi.created_by, coalesce(vi.dman_id, t.dman_id) AS dman_id,
-            vi.helper1_id, vi.helper2_id
+            vi.helper1_id, vi.helper2_id, vi.helper3_id
        FROM trip_activities t JOIN vehicles v ON v.id = t.vehicle_id
        LEFT JOIN vehicle_inspections vi ON vi.id = t.vehicle_inspection_id
       WHERE t.id = ?1`,
@@ -64,7 +64,7 @@ export async function startWork({ env, actor, req }: Ctx) {
   const vehicle = await findVehicleByPlate(env, p);
   if (!vehicle) throw bad(`ยังไม่ได้ลงทะเบียนรถ ${p}`);
   const vi = await env.DB.prepare(
-    `SELECT id, created_by, dman_id, helper1_id, helper2_id FROM vehicle_inspections WHERE inspect_date = ?1 AND vehicle_id = ?2`,
+    `SELECT id, created_by, dman_id, helper1_id, helper2_id, helper3_id FROM vehicle_inspections WHERE inspect_date = ?1 AND vehicle_id = ?2`,
   ).bind(date, vehicle.id).first<CheckOwner & { id: string }>();
   if (!vi) throw bad(`ยังไม่ได้ตรวจรถทะเบียน ${vehicle.plate} วันนี้`);
   assertMyCheck(actor, vi, vehicle.plate);
@@ -90,7 +90,7 @@ export async function endWork({ env, actor, params }: Ctx) {
   requireStaff(actor);
   const id = decodeURIComponent(params[0]);
   const cur = await env.DB.prepare(
-    `SELECT t.work_ended_at, t.created_by AS trip_by, v.plate, vi.created_by, coalesce(vi.dman_id, t.dman_id) AS dman_id, vi.helper1_id, vi.helper2_id
+    `SELECT t.work_ended_at, t.created_by AS trip_by, v.plate, vi.created_by, coalesce(vi.dman_id, t.dman_id) AS dman_id, vi.helper1_id, vi.helper2_id, vi.helper3_id
      FROM trip_activities t JOIN vehicles v ON v.id = t.vehicle_id
      LEFT JOIN vehicle_inspections vi ON vi.id = t.vehicle_inspection_id
      WHERE t.id = ?1`,

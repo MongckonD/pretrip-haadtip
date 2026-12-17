@@ -42,6 +42,7 @@ export interface VehicleInspection {
   dman_id: string;
   helper1_id: string | null;
   helper2_id: string | null;
+  helper3_id?: string | null;
   plate: string;
   mileage: number | null;
   note: string;
@@ -102,6 +103,7 @@ export interface VehicleForm {
   dman: string;
   h1: string;
   h2: string;
+  h3: string;
   plate: string;
   mileage: string;
   note: string;

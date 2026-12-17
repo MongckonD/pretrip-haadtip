@@ -21,14 +21,14 @@ const VEH_OPTS = [
 ];
 
 const blankForm = (keep?: Partial<VehicleForm>): VehicleForm => ({
-  id: null, date: today(), time: nowTime(), dman: '', h1: '', h2: '',
+  id: null, date: today(), time: nowTime(), dman: '', h1: '', h2: '', h3: '',
   plate: '', mileage: '', note: '', results: {}, photos: {}, defects: {}, ...keep,
 });
 
 /** a sent check back into the form (to fix it after ไม่อนุมัติ) */
 const formFrom = (r: VehicleInspection): VehicleForm => ({
   id: r.id, date: r.inspect_date, time: (r.inspect_time ?? '').slice(0, 5),
-  dman: r.dman_id, h1: r.helper1_id ?? '', h2: r.helper2_id ?? '',
+  dman: r.dman_id, h1: r.helper1_id ?? '', h2: r.helper2_id ?? '', h3: r.helper3_id ?? '',
   plate: r.plate, mileage: r.mileage == null ? '' : String(r.mileage), note: r.note ?? '',
   results: Object.fromEntries(Object.entries(r.results ?? {}).map(([k, v]) => [Number(k), v])) as VehicleForm['results'],
   photos: { ...(r.photos ?? {}) },
@@ -52,7 +52,7 @@ const writeDraft = (key: string, d: Draft | null) => {
   try { if (d) localStorage.setItem(key, JSON.stringify(d)); else localStorage.removeItem(key); } catch { /* storage unavailable */ }
 };
 /** something was filled in (an untouched form is not worth keeping) */
-const hasInput = (f: VehicleForm) => !!(f.plate || f.mileage || f.note || f.dman || f.h1 || f.h2
+const hasInput = (f: VehicleForm) => !!(f.plate || f.mileage || f.note || f.dman || f.h1 || f.h2 || f.h3
   || Object.keys(f.results).length || Object.keys(f.photos).length);
 
 /** sessionStorage: the sent check being fixed, so coming back to the tab reopens the fix instead of the summary */
@@ -139,7 +139,7 @@ function VehicleForm({ onSaved: setSummary, initial, onCancelEdit }: {
   // people already in another vehicle's team that day: not offered in the team pickers
   const busy = useMemo(() => records
     .filter((r) => r.id !== f.id && r.plate !== f.plate.trim())
-    .flatMap((r) => [r.dman_id, r.helper1_id, r.helper2_id])
+    .flatMap((r) => [r.dman_id, r.helper1_id, r.helper2_id, r.helper3_id])
     .filter((x): x is string => !!x), [records, f.id, f.plate]);
   const [saving, setSaving] = useState(false);
   // this plate already has today's check: the first press of "บันทึก" warns, the second one replaces it (no pop-up)
@@ -156,7 +156,7 @@ function VehicleForm({ onSaved: setSummary, initial, onCancelEdit }: {
   }, [dKey, f, fresh, initial, mine]);
   // employee list loads after the page: fill D-Man once it is known, if the new form has none yet
   useEffect(() => {
-    if (mine && !initial && !restored) setF((x) => (x.dman || x.h1 === mine || x.h2 === mine ? x : { ...x, dman: mine }));
+    if (mine && !initial && !restored) setF((x) => (x.dman || x.h1 === mine || x.h2 === mine || x.h3 === mine ? x : { ...x, dman: mine }));
   }, [mine, initial, restored]);
 
   /** start over: drop what was filled in (photos uploaded in this form are removed) */
@@ -259,7 +259,7 @@ function VehicleForm({ onSaved: setSummary, initial, onCancelEdit }: {
 
   async function save() {
     if (!f.dman || !f.plate.trim()) return toast('เลือก D-Man และทะเบียนรถก่อน');
-    const crew = [f.dman, f.h1, f.h2].filter(Boolean);
+    const crew = [f.dman, f.h1, f.h2, f.h3].filter(Boolean);
     if (me && me.role !== 'admin' && !(me.employee_id && crew.includes(me.employee_id))) return toast('คุณต้องเป็น D-Man หรือ Helper ของรถคันนี้');
     if (new Set(crew).size !== crew.length) return toast('D-Man และ Helper ต้องเป็นคนละคนกัน');
     // the mileage every time; every item answered (first send and every fix)
@@ -286,7 +286,7 @@ function VehicleForm({ onSaved: setSummary, initial, onCancelEdit }: {
       sent.current = true;
       writeDraft(dKey, null);
       setFresh(new Set());
-      setF(blankForm({ date: f.date, dman: f.dman, h1: f.h1, h2: f.h2 }));
+      setF(blankForm({ date: f.date, dman: f.dman, h1: f.h1, h2: f.h2, h3: f.h3 }));
       toast('ส่งข้อมูลการตรวจรถแล้ว');
       // show the result of what was just sent (as stored by the server)
       try {
@@ -316,10 +316,11 @@ function VehicleForm({ onSaved: setSummary, initial, onCancelEdit }: {
           <label><span>เลขไมล์ <em className="req">*</em></span><input id="v-mileage" inputMode="numeric" placeholder="เช่น 125000" value={f.mileage} onChange={(e) => set('mileage', e.target.value)} /></label>
         </div>
         <div className="field-group">ทีมงาน</div>
-        <div className="fields c3 team">
-          <label>D-Man<EmployeeSelect value={f.dman} onChange={(v) => set('dman', v)} blank="เลือกผู้ตรวจ" exclude={[f.h1, f.h2, ...busy]} /></label>
-          <label>Helper 1<EmployeeSelect value={f.h1} onChange={(v) => set('h1', v)} blank="ไม่มี" exclude={[f.dman, f.h2, ...busy]} /></label>
-          <label>Helper 2<EmployeeSelect value={f.h2} onChange={(v) => set('h2', v)} blank="ไม่มี" exclude={[f.dman, f.h1, ...busy]} /></label>
+        <div className="fields c4 team">
+          <label>D-Man<EmployeeSelect value={f.dman} onChange={(v) => set('dman', v)} blank="เลือกผู้ตรวจ" exclude={[f.h1, f.h2, f.h3, ...busy]} /></label>
+          <label>Helper 1<EmployeeSelect value={f.h1} onChange={(v) => set('h1', v)} blank="ไม่มี" exclude={[f.dman, f.h2, f.h3, ...busy]} /></label>
+          <label>Helper 2<EmployeeSelect value={f.h2} onChange={(v) => set('h2', v)} blank="ไม่มี" exclude={[f.dman, f.h1, f.h3, ...busy]} /></label>
+          <label>Helper 3<EmployeeSelect value={f.h3} onChange={(v) => set('h3', v)} blank="ไม่มี" exclude={[f.dman, f.h1, f.h2, ...busy]} /></label>
         </div>
       </div>
 
@@ -425,7 +426,7 @@ function CheckSummary({ r, onPpe, onEdit, onRefresh }: {
     : r.filled_count < total ? { cls: 'x', text: 'ตรวจไม่ครบ' } : { cls: 'p', text: 'ผ่าน' };
   const when = `${fromIso(r.inspect_date).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' })}`
     + (r.inspect_time ? ` · ${r.inspect_time.slice(0, 5)} น.` : '');
-  const crew = [r.helper1_id, r.helper2_id].filter(Boolean).map((h) => nameOf(h)).join(', ');
+  const crew = [r.helper1_id, r.helper2_id, r.helper3_id].filter(Boolean).map((h) => nameOf(h)).join(', ');
 
   return (
     <section className="panel sum">

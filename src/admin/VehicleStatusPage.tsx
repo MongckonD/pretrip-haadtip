@@ -44,7 +44,7 @@ const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T00:00')
 /** saved again by someone other than the first saver (older rows: an approval wrote the admin there, which is not an edit) */
 const edited = (c: VehicleInspection) => !!c.updated_by && c.updated_by !== c.created_by && c.updated_by !== c.approved_by && !!c.updated_by_name;
 const km = (n: number | null | undefined) => (n == null ? '–' : n.toLocaleString('th-TH'));
-const crewOf = (c: VehicleInspection) => [c.dman_id, c.helper1_id, c.helper2_id].filter((x): x is string => !!x);
+const crewOf = (c: VehicleInspection) => [c.dman_id, c.helper1_id, c.helper2_id, c.helper3_id].filter((x): x is string => !!x);
 
 interface Row {
   key: string; date: string; plate: string; status: Status; check?: VehicleInspection;

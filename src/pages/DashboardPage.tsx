@@ -118,7 +118,7 @@ export function DashboardPage({ month, setMonth }: { month: string; setMonth: (m
     for (const t of cur.trips) {
       if (!t.work_ended_at) continue;
       const c = (t.vehicle_inspection_id && byCheck.get(t.vehicle_inspection_id)) || byDayPlate.get(`${t.activity_date}|${t.plate}`);
-      const crew = new Set([c?.dman_id ?? t.dman_id, c?.helper1_id, c?.helper2_id].filter((x): x is string => !!x));
+      const crew = new Set([c?.dman_id ?? t.dman_id, c?.helper1_id, c?.helper2_id, c?.helper3_id].filter((x): x is string => !!x));
       for (const id of crew) {
         const x = m.get(id) ?? { min: 0, days: 0 };
         x.min += t.work_minutes ?? 0; x.days++;
@@ -143,8 +143,8 @@ export function DashboardPage({ month, setMonth }: { month: string; setMonth: (m
   const defectNote = (r: VehicleInspection, k: string) => r.defects?.[k]?.note ?? '';
   const approval = (r: VehicleInspection) => (r.approved_at ? 'อนุมัติแล้ว' : r.rejected_at ? 'ไม่อนุมัติ' : 'รออนุมัติ');
   const byDate = <T extends { inspect_date: string; plate: string }>(a: T, b: T) => a.inspect_date.localeCompare(b.inspect_date) || a.plate.localeCompare(b.plate);
-  const crewHead = ['รหัส D-Man', 'D-Man', 'รหัส Helper 1', 'Helper 1', 'รหัส Helper 2', 'Helper 2'];
-  const crew = (r: VehicleInspection) => [...person(r.dman_id), ...person(r.helper1_id), ...person(r.helper2_id)];
+  const crewHead = ['รหัส D-Man', 'D-Man', 'รหัส Helper 1', 'Helper 1', 'รหัส Helper 2', 'Helper 2', 'รหัส Helper 3', 'Helper 3'];
+  const crew = (r: VehicleInspection) => [...person(r.dman_id), ...person(r.helper1_id), ...person(r.helper2_id), ...person(r.helper3_id ?? null)];
 
   /** every vehicle check of the month */
   const checksCsv = () => cur && dl('vehicle-checks', [

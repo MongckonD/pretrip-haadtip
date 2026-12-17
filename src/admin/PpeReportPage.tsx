@@ -71,7 +71,7 @@ export function PpeReportPage() {
     const pos = new Map(employees.map((e) => [e.id, e.role]));
     const crew = new Map<string, { duty: string; plate: string }>();
     for (const c of data.veh) {
-      const team: [string | null, string][] = [[c.dman_id, 'D-Man'], [c.helper1_id, 'Helper 1'], [c.helper2_id, 'Helper 2']];
+      const team: [string | null, string][] = [[c.dman_id, 'D-Man'], [c.helper1_id, 'Helper 1'], [c.helper2_id, 'Helper 2'], [c.helper3_id ?? null, 'Helper 3']];
       for (const [id, duty] of team) {
         const k = `${c.inspect_date}|${id}`;
         if (id && !crew.has(k)) crew.set(k, { duty, plate: c.plate });

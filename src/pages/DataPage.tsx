@@ -28,14 +28,14 @@ const editedBy = (r: VehicleInspection) => (r.updated_by && r.updated_by !== r.c
 
 function vehicleTable(V: VehicleInspection[], m: MasterCtx): Table {
   const items = m.checkItems.filter((i) => i.active);
-  const head = ['วันที่', 'เดือน (yyyy-mm)', 'รหัส D-Man', 'ชื่อ D-Man', 'Helper 1', 'Helper 2', 'บันทึกโดย', 'แก้ไขล่าสุดโดย', 'ทะเบียนรถ', 'เลขไมล์',
+  const head = ['วันที่', 'เดือน (yyyy-mm)', 'รหัส D-Man', 'ชื่อ D-Man', 'Helper 1', 'Helper 2', 'Helper 3', 'บันทึกโดย', 'แก้ไขล่าสุดโดย', 'ทะเบียนรถ', 'เลขไมล์',
     ...(FEATURES.returnMileage ? ['เลขไมล์กลับ'] : []),
     'เวลาตรวจ', 'ส่งภาพเข้าระบบ', 'ผลตรวจ 1/2', 'ข้อบกพร่อง/หมายเหตุ',
     ...items.map((i) => `${pad2(i.item_no)} ${i.name}`),
     'จำนวนผ่าน', 'จำนวนไม่ผ่าน', 'จำนวนไม่เกี่ยวข้อง', 'จำนวนกรอก', 'ความครบถ้วน'];
   const rows = V.map((r) => [
     r.inspect_date, r.month, m.codeOf(r.dman_id), m.nameOf(r.dman_id),
-    r.helper1_id ? m.nameOf(r.helper1_id) : '', r.helper2_id ? m.nameOf(r.helper2_id) : '',
+    r.helper1_id ? m.nameOf(r.helper1_id) : '', r.helper2_id ? m.nameOf(r.helper2_id) : '', r.helper3_id ? m.nameOf(r.helper3_id) : '',
     r.created_by_name ?? '', editedBy(r),
     r.plate, r.mileage ?? '',
     ...(FEATURES.returnMileage ? [r.ret?.mileage ?? ''] : []),
@@ -95,6 +95,7 @@ function employeeWorkTable(V: VehicleInspection[], T: TripActivity[], m: MasterC
     add(c.inspect_date, c.dman_id, 'D-Man', c.plate, t);
     if (c.helper1_id) add(c.inspect_date, c.helper1_id, 'Helper 1', c.plate, t);
     if (c.helper2_id) add(c.inspect_date, c.helper2_id, 'Helper 2', c.plate, t);
+    if (c.helper3_id) add(c.inspect_date, c.helper3_id, 'Helper 3', c.plate, t);
   }
   // a work record whose vehicle check is gone: its D-Man only
   for (const t of T) if (!seen.has(t.id)) add(t.activity_date, t.dman_id, 'D-Man', t.plate, t);

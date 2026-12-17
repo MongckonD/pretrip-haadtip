@@ -227,7 +227,7 @@ export function failedDefects(f: VehicleForm) {
 
 export async function saveVehicleInspection(f: VehicleForm) {
   const r = await call<{ id: string }>('POST', '/api/vehicle-inspections', {
-    id: f.id, date: f.date, time: f.time, dman: f.dman, h1: f.h1, h2: f.h2,
+    id: f.id, date: f.date, time: f.time, dman: f.dman, h1: f.h1, h2: f.h2, h3: f.h3,
     plate: f.plate.trim(), mileage: f.mileage.trim(), note: f.note, results: f.results, photos: f.photos,
     defects: failedDefects(f),
   });

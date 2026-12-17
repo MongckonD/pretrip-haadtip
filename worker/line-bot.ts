@@ -65,7 +65,7 @@ async function loadDay(env: Env, date: string): Promise<Day> {
   const day = `(SELECT id FROM vehicle_inspections WHERE inspect_date = ?1)`;
   const [checks, results, items, ppe, ppeItems, names, lic, vehicles] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT vi.id, vi.vehicle_id AS v, vi.inspect_time AS t, v.plate, vi.dman_id AS d, vi.helper1_id AS h1, vi.helper2_id AS h2,
+      `SELECT vi.id, vi.vehicle_id AS v, vi.inspect_time AS t, v.plate, vi.dman_id AS d, vi.helper1_id AS h1, vi.helper2_id AS h2, vi.helper3_id AS h3,
               vi.approved_at AS ok, vi.rejected_at AS rej, vi.reject_reason AS why
        FROM vehicle_inspections vi JOIN vehicles v ON v.id = vi.vehicle_id WHERE vi.inspect_date = ?1`,
     ).bind(date),
@@ -84,7 +84,8 @@ async function loadDay(env: Env, date: string): Promise<Day> {
       `SELECT id, name FROM employees WHERE id IN (
          SELECT dman_id FROM vehicle_inspections WHERE inspect_date = ?1
          UNION SELECT helper1_id FROM vehicle_inspections WHERE inspect_date = ?1
-         UNION SELECT helper2_id FROM vehicle_inspections WHERE inspect_date = ?1)`,
+         UNION SELECT helper2_id FROM vehicle_inspections WHERE inspect_date = ?1
+         UNION SELECT helper3_id FROM vehicle_inspections WHERE inspect_date = ?1)`,
     ).bind(date),
     env.DB.prepare(
       `SELECT u.employee_id AS e, l.expiry_date AS x, l.lifetime AS life
@@ -97,7 +98,7 @@ async function loadDay(env: Env, date: string): Promise<Day> {
          AND (active_from IS NULL OR active_from <= ?1) AND (active_to IS NULL OR active_to >= ?1)`,
     ).bind(date),
   ]);
-  type C = { id: string; v: string; t: string | null; plate: string; d: string; h1: string | null; h2: string | null; ok: string | null; rej: string | null; why: string | null };
+  type C = { id: string; v: string; t: string | null; plate: string; d: string; h1: string | null; h2: string | null; h3: string | null; ok: string | null; rej: string | null; why: string | null };
   const itemRows = items.results as { n: number; name: string; active: number }[];
   const itemName = new Map(itemRows.map((x) => [x.n, x.name]));
   const total = itemRows.filter((x) => x.active === 1).length;
@@ -127,7 +128,7 @@ async function loadDay(env: Env, date: string): Promise<Day> {
       : short ? { mark: 'wait', status: `ตรวจแล้ว ${list.length}/${total} ข้อ`, lines: carLines }
       : { mark: 'ok', status: `ผ่านครบ ${total} ข้อ`, lines: [] };
 
-    const crew = [c.d, c.h1, c.h2].filter((x): x is string => !!x);
+    const crew = [c.d, c.h1, c.h2, c.h3].filter((x): x is string => !!x);
     const ppeLines: Line[] = [];
     let missingPeople = 0, waitingPeople = 0;
     for (const id of crew) {
