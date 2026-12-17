@@ -100,7 +100,7 @@ export async function branchSummary({ env, actor, url }: Ctx) {
        FROM vehicle_inspections vi WHERE inspect_date = ?1 GROUP BY branch_id`,
     ).bind(date),
     env.DB.prepare(`SELECT branch_id, count(*) AS ppe FROM ppe_inspections WHERE inspect_date = ?1 GROUP BY branch_id`).bind(date),
-    env.DB.prepare(`SELECT branch_id, count(*) AS working FROM trip_activities WHERE activity_date = ?1 AND work_started_at IS NOT NULL GROUP BY branch_id`).bind(date),
+    env.DB.prepare(`SELECT branch_id, count(DISTINCT vehicle_id) AS working FROM trip_activities WHERE activity_date = ?1 AND work_started_at IS NOT NULL GROUP BY branch_id`).bind(date),
   ]);
   const by = (res: { results: unknown[] }, id: number | null) => (res.results as R[]).find((r) => r.branch_id === id) ?? ({} as Partial<R>);
   const row = (id: number | null) => {

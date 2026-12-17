@@ -110,26 +110,26 @@ const EQUIP: { slot: StoreEquipSlot; name: string }[] = [
   { slot: 'rack_before', name: 'Rack ก่อน' }, { slot: 'rack_after', name: 'Rack หลัง' },
 ];
 const min1 = (m: number | null) => (m == null ? '' : Number(m.toFixed(1)));
-const byDayPlate = (r: StoreLogReport) => [...r.days].sort((a, b) => a.date.localeCompare(b.date) || a.plate.localeCompare(b.plate, 'th'));
+const byDayPlate = (r: StoreLogReport) => [...r.days].sort((a, b) => a.date.localeCompare(b.date) || a.plate.localeCompare(b.plate, 'th') || (a.round_no ?? 1) - (b.round_no ?? 1));
 
 /** 1 row = 1 store: arrival, travel time to it, time inside, type, cases, photos */
 function storeLogTable(r: StoreLogReport): Table {
-  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'ร้านที่', 'สถานะร้าน', 'เหตุผลที่ยกเลิก', 'เวลาถึงร้าน', 'เริ่มจับเวลา', 'หยุดจับเวลา',
+  const head = ['เลข Shipment', 'รอบ', 'วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'ร้านที่', 'สถานะร้าน', 'เหตุผลที่ยกเลิก', 'เวลาถึงร้าน', 'เริ่มจับเวลา', 'หยุดจับเวลา',
     'เวลาเดินทางมาร้านนี้ (นาที)', 'เวลาในร้าน (นาที)', 'ประเภทร้าน', 'ลังที่ต้องส่ง', 'รูปหน้าร้าน', ...(FEATURES.storeSafety ? ['รูปวางกรวย (รูป)'] : []), ...EQUIP.map((x) => `รูป ${x.name}`), 'เพิ่มร้านโดย'];
   const rows = byDayPlate(r).flatMap((d) => d.stores.map((s, i) => [
-    d.date, d.date.slice(0, 7), d.plate, d.dman, tm(d.work_started_at), i + 1, s.cancel ? 'ยกเลิก' : 'ส่ง', s.cancel ? cancelText(s.cancel) : '', s.time, tm(s.started_at), tm(s.ended_at),
+    d.shipment_no ?? '', d.round_no ?? 1, d.date, d.date.slice(0, 7), d.plate, d.dman, tm(d.work_started_at), i + 1, s.cancel ? 'ยกเลิก' : 'ส่ง', s.cancel ? cancelText(s.cancel) : '', s.time, tm(s.started_at), tm(s.ended_at),
     min1(travelMin(d, i)), min1(storeMin(s)), s.store_type ? storeTypeName(s.store_type as StoreType) : '', s.cases ?? '',
     s.url ? 'มี' : '', ...(FEATURES.storeSafety ? [s.safety?.length ?? 0] : []), ...EQUIP.map((x) => (s.equipment[x.slot] ? 'มี' : '')), s.by,
   ]));
   return { head, rows, codeFrom: -1, codeTo: -1 };
 }
 
-/** 1 row = 1 vehicle / day: work times, number of stores, money handed over at the branch */
+/** 1 row = 1 round (shipment) of a vehicle: work times, number of stores, money handed over at the branch */
 function moneyTable(r: StoreLogReport): Table {
   const arr = !!r.arrive;
-  const head = ['วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'จบงาน', 'จำนวนร้านที่ส่ง', 'ร้านที่ยกเลิก', 'ลังรวม', ...(arr ? ['ถึงสาขา', 'ถึงสาขา บันทึกโดย'] : []), 'ส่งมอบเงิน', 'ส่งมอบเงิน บันทึกโดย'];
+  const head = ['เลข Shipment', 'รอบ', 'วันที่', 'เดือน', 'ทะเบียนรถ', 'ชื่อ D-Man', 'เริ่มงาน', 'จบงาน', 'จำนวนร้านที่ส่ง', 'ร้านที่ยกเลิก', 'ลังรวม', ...(arr ? ['ถึงสาขา', 'ถึงสาขา บันทึกโดย'] : []), 'ส่งมอบเงิน', 'ส่งมอบเงิน บันทึกโดย'];
   const rows = byDayPlate(r).map((d) => [
-    d.date, d.date.slice(0, 7), d.plate, d.dman, tm(d.work_started_at), tm(d.work_ended_at), activeStores(d.stores).length, d.stores.length - activeStores(d.stores).length,
+    d.shipment_no ?? '', d.round_no ?? 1, d.date, d.date.slice(0, 7), d.plate, d.dman, tm(d.work_started_at), tm(d.work_ended_at), activeStores(d.stores).length, d.stores.length - activeStores(d.stores).length,
     activeStores(d.stores).reduce((n, s) => n + (s.cases ?? 0), 0), ...(arr ? [d.arrive?.time ?? '', d.arrive?.by ?? ''] : []), d.money?.time ?? '', d.money?.by ?? '',
   ]);
   return { head, rows, codeFrom: -1, codeTo: -1 };
@@ -190,7 +190,7 @@ function useTabData(tab: Tab, month: string, reloadKey: number, branch: number |
       const r = await adminStoreLog(`${month}-01`, lastDay(month));
       return [
         { table: storeLogTable(r) },
-        ...(r.money ? [{ key: 'storelog-money', title: r.arrive ? 'เวลาถึงสาขา / ส่งมอบเงิน' : 'เวลาส่งมอบเงินที่สาขา', note: '1 แถว = รถ 1 คัน / วัน', table: moneyTable(r) }] : []),
+        ...(r.money ? [{ key: 'storelog-money', title: r.arrive ? 'เวลาถึงสาขา / ส่งมอบเงิน' : 'เวลาส่งมอบเงินที่สาขา', note: '1 แถว = 1 รอบส่ง (Shipment)', table: moneyTable(r) }] : []),
       ];
     };
     withBranch(branch, load).then((tables) => { if (alive) setState({ key, tables, error: '' }); })
